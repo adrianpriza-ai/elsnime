@@ -10,7 +10,13 @@ import java.util.regex.*;
 
 /** AniDB-backed port of ani-cli v5.0.4's (ani-cli.4) search, episode, and HLS playback flow. */
 public final class AniDbScraper {
-    private static final String ANIDB = "https://anidb.app";
+    // anidb.app was retired: the domain now 302s every request to an Anilab2
+    // APK landing page, so its browse/search HTML stopped existing. The same
+    // backend still serves the episode/language/embed API (and the embed hosts
+    // its own playlists) on anidb.to, so episodes and streams keep working for
+    // ids this app already minted; title discovery is gone and is served by the
+    // fallback providers in MainActivity.searchResults().
+    private static final String ANIDB = "https://anidb.to";
     private static final String JIKAN = "https://api.jikan.moe/v4";
     private static final String ANILIST = "https://graphql.anilist.co";
     // Package-visible so the WebView can present the same browser fingerprint
@@ -59,7 +65,12 @@ public final class AniDbScraper {
     }
 
     private JSONArray aniDbSearch(String query) throws Exception {
-        String page=anidbGet(ANIDB+"/browse?q="+URLEncoder.encode(query,"UTF-8"));
+        // The browse page is gone with anidb.app; the API host answers 404 for
+        // it. Treat that as "no results" (the caller falls back to a live
+        // provider) instead of surfacing a connection error on every search.
+        String page;
+        try{page=anidbGet(ANIDB+"/browse?q="+URLEncoder.encode(query,"UTF-8"));}
+        catch(IOException e){if(String.valueOf(e.getMessage()).contains("HTTP 404"))return new JSONArray();throw e;}
         // Some pages embed the markup JSON-escaped (\"); normalize so one pattern fits.
         page=page.replace("\\\"","\"");
         JSONArray out=new JSONArray(); Set<String> seen=new HashSet<>();

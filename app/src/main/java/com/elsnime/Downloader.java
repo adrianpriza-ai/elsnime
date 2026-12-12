@@ -299,6 +299,7 @@ final class Downloader {
         // .mp4 remux output behind after a crash.
         new File(ctx.getCacheDir(), t.uid + ".mp4").delete();
         Resume resume = t.resume;
+        boolean keepProgress = false;
         try {
             emit(t, "resolving", null, 0, 0, 0, "");
             if (t.cancelled) { emit(t, "cancelled", null, 0, 0, 0, ""); return; }
@@ -306,7 +307,7 @@ final class Downloader {
             // Anikoto fallback ids are served by the AnikotoScraper (MegaPlay
             // sources); everything else goes through anidb.app as before.
             JSONObject stream;
-            if ("hianime".equals(source)) stream = hianime.stream(t.animeId, t.episode, t.type);
+            if ("hianime".equals(source) || HianimeScraper.owns(t.animeId)) stream = hianime.stream(t.animeId, t.episode, t.type);
             else if ("anikoto".equals(source) || AnikotoScraper.owns(t.animeId) || AnikotoScraper.ownsNumeric(t.animeId)) stream = anikoto.stream(t.animeId, t.episode, t.type);
             else stream = scraper.stream(t.animeId, t.episode, t.type);
             if (t.cancelled) { emit(t, "cancelled", null, 0, 0, 0, ""); return; }
@@ -414,7 +415,15 @@ final class Downloader {
             // Throwable, not just Exception: an OutOfMemoryError from a bogus
             // sample size (or any other Error) must degrade to a clean error
             // event instead of taking the whole app down.
-            tmp.delete();
+            //
+            // A transient failure (dropped connection, dead CDN, 5xx) must not
+            // throw away what is already on disk: keeping the .part file and
+            // its record lets the next launch resume instead of re-downloading
+            // the whole episode. Structural failures (no segments, unsupported
+            // format) would fail the same way every time, so those discard.
+            keepProgress = !t.cancelled && tmp.exists() && tmp.length() > 0
+                && resumableFailure(e) && bumpAttempt(t);
+            if (!keepProgress) tmp.delete();
             if (!t.cancelled) {
                 String msg = e.getMessage();
                 emit(t, "error", null, 0, 0, 0, (msg == null || msg.isEmpty()) ? "Download failed" : msg);
@@ -422,7 +431,8 @@ final class Downloader {
         } finally {
             tasks.remove(t.key);
             lastEvent.remove(t.key);
-            clearTaskRecord(t.key);
+            // Kept progress stays resumable; everything else forgets the task.
+            if (!keepProgress) clearTaskRecord(t.key);
         }
     }
 
@@ -433,6 +443,10 @@ final class Downloader {
     /** Cap for a single fetched object (HLS segments are a few MB; a bogus
      *  huge response must not balloon into a multi-GB allocation). */
     private static final long MAX_SEGMENT_BYTES = 32L * 1024 * 1024;
+
+    /** How many launches may re-attempt a download that keeps failing after
+     *  the same point, before its partial file is given up on. */
+    private static final int MAX_RESUME_ATTEMPTS = 3;
 
     private boolean downloadSegments(Task t, String initUrl, List<String> segments, String keyUrl, byte[] iv, long mediaSeq, String referer, File tmp, Resume resume) throws IOException {
         byte[] key = null;
@@ -1075,13 +1089,20 @@ final class Downloader {
         return new String(fetchBytes(url, referer), StandardCharsets.UTF_8);
     }
 
+    /** Fetches one segment, retrying transient failures with exponential
+     *  backoff (1s, 2s, 4s, 8s, 8s). A flaky CDN or a short network drop must
+     *  not kill a whole episode; permanent statuses (403/404/410 …) are not
+     *  retried, since they would fail identically every time. */
     private byte[] fetchSegment(String url, String referer) throws IOException {
+        final int attempts = 6;
         IOException last = null;
-        for (int attempt = 0; attempt < 3; attempt++) {
+        for (int attempt = 0; attempt < attempts; attempt++) {
             try { return fetchBytes(url, referer); }
             catch (IOException e) {
                 last = e;
-                try { Thread.sleep(1000L * (attempt + 1)); }
+                if (e instanceof HttpStatusException && !((HttpStatusException) e).transientStatus()) throw e;
+                if (attempt == attempts - 1) break;
+                try { Thread.sleep(Math.min(8000L, 1000L << attempt)); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); throw last; }
             }
         }
@@ -1101,7 +1122,7 @@ final class Downloader {
         if (referer != null && !referer.isEmpty()) c.setRequestProperty("Referer", referer);
         try {
             int code = c.getResponseCode();
-            if (code >= 400) throw new IOException("HTTP " + code);
+            if (code >= 400) throw new HttpStatusException(code);
             // Pre-size from Content-Length when the server provides it, so a
             // big segment doesn't force repeated buffer doubling (copies).
             int clen = c.getContentLength();
@@ -1118,6 +1139,47 @@ final class Downloader {
         } finally { c.disconnect(); }
     }
 
+    /** An HTTP error status, kept typed so {@link #fetchSegment} and
+     *  {@link #resumableFailure} can tell a transient 5xx/429/408 from a
+     *  permanent 4xx. */
+    private static final class HttpStatusException extends IOException {
+        final int code;
+        HttpStatusException(int code) { super("HTTP " + code); this.code = code; }
+        boolean transientStatus() { return code >= 500 || code == 408 || code == 429; }
+    }
+
+    /** True for failures that are worth re-attempting later (network trouble);
+     *  false for ones that are structural and would repeat identically. */
+    private static boolean resumableFailure(Throwable e) {
+        if (!(e instanceof IOException)) return false;
+        for (Throwable c = e; c != null; c = c.getCause()) {
+            if (c instanceof HttpStatusException) return ((HttpStatusException) c).transientStatus();
+            String m = c.getMessage();
+            if (m == null) continue;
+            if (m.startsWith("No playable segments")
+                || m.startsWith("This stream's format can't be downloaded")
+                || m.startsWith("Unsupported ")) return false;
+        }
+        return true;
+    }
+
+    /** Records one failed attempt at keeping a task's progress and reports
+     *  whether another attempt is still worthwhile. The counter lives in the
+     *  task record, so it is reset by {@link #persistTask} as soon as the
+     *  retry makes new progress. */
+    private boolean bumpAttempt(Task t) {
+        try {
+            String raw = prefs.getString(t.key, null);
+            if (raw == null) return false;
+            JSONObject rec = new JSONObject(raw);
+            int attempts = rec.optInt("attempts", 0) + 1;
+            if (attempts >= MAX_RESUME_ATTEMPTS) return false;
+            rec.put("attempts", attempts);
+            prefs.edit().putString(t.key, rec.toString()).commit();
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
     // -misc
 
     /** AES-128-CBC per HLS spec: IV from the playlist attribute (iv != null) or
@@ -1128,7 +1190,10 @@ final class Downloader {
             iv = new byte[16];
             for (int i = 0; i < 8; i++) iv[8 + i] = (byte) (seq >>> (8 * (7 - i)));
         }
-        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        // NoPadding: HLS AES-128 segments are whole 16-byte blocks of raw CBC
+        // ciphertext with no PKCS padding — asking the cipher to unpad would
+        // throw BadPaddingException on almost every segment.
+        Cipher cipher = Cipher.getInstance("AES/CBC/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
         byte[] out = cipher.doFinal(data);
         return java.util.Arrays.copyOfRange(out, Math.min(16, out.length), out.length);

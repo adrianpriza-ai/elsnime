@@ -39,6 +39,8 @@ public class EpisodeCheckReceiver extends BroadcastReceiver {
             // Followed shows found through the Anikoto fallback carry anikoto ids
             // (anidb.app can't decode them), so route those here as well.
             AnikotoScraper anikoto = new AnikotoScraper();
+            // Shows discovered through the hianime fallback carry hianime: ids.
+            HianimeScraper hianime = new HianimeScraper();
             AniDbScraper.CacheStore store = new AniDbScraper.CacheStore() {
                 public String get(String key) { return db.cacheGet(key); }
                 public void put(String key, String value, long ttl) { db.cachePut(key, value, ttl); }
@@ -47,9 +49,11 @@ public class EpisodeCheckReceiver extends BroadcastReceiver {
             };
             scraper.setCache(store);
             anikoto.setCache(store);
+            hianime.setCache(store);
             AniDbScraper.HttpTransport http = CronetTransport.create(context.getApplicationContext());
             scraper.setTransport(http);
             anikoto.setTransport(http);
+            hianime.setTransport(http);
 
             JSONArray follows = db.followed();
             StringBuilder titles = new StringBuilder();
@@ -64,7 +68,8 @@ public class EpisodeCheckReceiver extends BroadcastReceiver {
                 if (aid == null || aid.startsWith("al-")) continue;
                 String lastEps = f.optString("last_known_eps", "0");
                 try {
-                    JSONArray eps = (AnikotoScraper.owns(aid) || AnikotoScraper.ownsNumeric(aid))
+                    JSONArray eps = HianimeScraper.owns(aid) ? hianime.episodes(aid, "sub")
+                        : (AnikotoScraper.owns(aid) || AnikotoScraper.ownsNumeric(aid))
                         ? anikoto.episodes(aid, "sub") : scraper.episodes(aid, "sub");
                     int currentCount = eps.length();
                     int prev = 0;

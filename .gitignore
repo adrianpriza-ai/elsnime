@@ -47,3 +47,28 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Legacy desktop version trees (not part of the active codebase, see AGENTS.md)
+.origin/
+
+# Generated knowledge graph (regenerate with `graphify update .`)
+graphify-out/
+
+# Local agent/tool state and caches
+.freebuff/
+.impeccable/
+.codex/
+
+# Python caches (e.g. from legacy experiments)
+__pycache__/
+*.pyc
+
+# Local scratch / reference notes and experiment binaries in repo root
+/ani-cli.2
+/ani-cli.3
+/anikoto.rs
+/anikoto_cz.rs
+/supernano
+/NATO-phonetic-alphabet.txt
+/APPLIED_OTAKUDESU_SUMMARY.md
+/handoff_*.md

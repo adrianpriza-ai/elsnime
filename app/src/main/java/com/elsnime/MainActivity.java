@@ -522,25 +522,53 @@ public final class MainActivity extends Activity {
             try{
                 JSONArray primary=scraper.search(query,type);
                 if(primary.length()>0)return primary;
-                try{JSONArray fb=anikoto.search(query,type);if(fb.length()>0)return fb;}catch(Exception ignored){}
-                return primary;
+                JSONArray fb=fallbackSearch(query,type);
+                return fb.length()>0?fb:primary;
             }catch(Exception first){
-                try{JSONArray fb=anikoto.search(query,type);if(fb.length()>0)return fb;}catch(Exception ignored){}
+                JSONArray fb=fallbackSearch(query,type);
+                if(fb.length()>0)return fb;
                 throw first;
             }
+        }
+        /** Discovery for when the primary provider cannot answer. anidb.app is
+         *  retired (its domain only serves a landing page), so it has no search
+         *  results left for anything this app has not already cached. Search
+         *  the live providers instead: hianime first, because it carries the
+         *  full search/episode/stream chain and lists newly airing shows, then
+         *  Anikoto, whose AniList-backed search matches the English titles the
+         *  catalogue sites spell differently. Hianime ids are prefixed so
+         *  episodes/streams route back to it; duplicate titles are dropped. */
+        private JSONArray fallbackSearch(String query,String type){
+            JSONArray out=new JSONArray(); java.util.Set<String> seen=new java.util.HashSet<>();
+            try{JSONArray h=hianime.search(query,type);for(int i=0;i<h.length();i++){
+                JSONObject c=h.optJSONObject(i);if(c==null)continue;
+                String id=c.optString("id");if(id.isEmpty())continue;
+                c.put("id",HianimeScraper.PREFIX+id);
+                if(seen.add(titleKey(c)))out.put(c);
+            }}catch(Exception ignored){}
+            try{JSONArray a=anikoto.search(query,type);for(int i=0;i<a.length();i++){
+                JSONObject c=a.optJSONObject(i);if(c!=null&&seen.add(titleKey(c)))out.put(c);
+            }}catch(Exception ignored){}
+            return out;
+        }
+        /** Lowercased alphanumeric title, used to drop the same show coming back
+         *  from two fallback providers. */
+        private static String titleKey(JSONObject card){
+            String title=card.optString("title");if(title.isEmpty())title=card.optString("raw_title");
+            return title.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+","");
         }
         // Episodes/streams for ids this app minted (anikoto:… or bare anikoto
         // series numbers) go straight to the Anikoto provider; everything else
         // (anidb slug ids, incl. history/follows from before the fallback)
         // stays on AniDbScraper.
         JSONArray episodesResults(String id,String type)throws Exception{
-            if(usesHianime())return hianime.episodes(id,type);
+            if(usesHianime()||HianimeScraper.owns(id))return hianime.episodes(id,type);
             if(usesAnikoto())return anikoto.episodes(id,type);
             if(AnikotoScraper.owns(id)||AnikotoScraper.ownsNumeric(id))return anikoto.episodes(id,type);
             return scraper.episodes(id,type);
         }
         JSONObject streamResult(String id,String episode,String type)throws Exception{
-            if(usesHianime())return hianime.stream(id,episode,type);
+            if(usesHianime()||HianimeScraper.owns(id))return hianime.stream(id,episode,type);
             if(usesAnikoto())return anikoto.stream(id,episode,type);
             if(AnikotoScraper.owns(id)||AnikotoScraper.ownsNumeric(id))return anikoto.stream(id,episode,type);
             return scraper.stream(id,episode,type);
