@@ -140,7 +140,7 @@ async function requestDownload(animeId, animeTitle, episode, type, opts = {}) {
     bytesDone: 0,
     error: '',
     fileName: '',
-    thumb: opts.thumb || (al.coverImage && (al.coverImage.large || al.coverImage.extraLarge)) || (S.anime && S.anime.thumbnail) || '',
+    thumb: opts.thumb || lowPosterUrl(al, S.anime && S.anime.thumbnail, false),
     addedAt: Date.now(),
   };
   upsertDownload(entry);
@@ -445,7 +445,7 @@ function seriesGroupHTML(g) {
   if (activeCount) subBits.push(activeCount + ' downloading');
   if (g.entries.length) subBits.push(g.entries.length + ' episode' + (g.entries.length === 1 ? '' : 's') + ' here');
   const thumb = g.thumb
-    ? '<img class="dl-series-thumb" src="' + dlEsc(g.thumb) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">'
+    ? '<img class="dl-series-thumb" src="' + dlEsc(shrinkPosterUrl(g.thumb, true)) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">'
     : '<div class="dl-series-thumb" style="background:var(--surface-2)"></div>';
   const open = S.expandedSeries.has(g.animeId) ? ' open' : '';
   const sid = 'dlg' + (++seriesGroupId);
@@ -639,7 +639,7 @@ function downloadActionsHTML(d) {
 
 function downloadItemHTML(d) {
   const thumb = d.thumb
-    ? '<div class="dl-thumb"><img src="' + d.thumb + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></div>'
+    ? '<div class="dl-thumb"><img src="' + shrinkPosterUrl(d.thumb, true) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></div>'
     : '';
   const stateCls = (d.state === 'done' || d.state === 'exists') ? ' is-done'
     : (d.state === 'error' ? ' is-error' : '');

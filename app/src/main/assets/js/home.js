@@ -68,7 +68,7 @@ async function loadContinueWatching(el, existing) {
       const pct = h.duration > 0 ? Math.min(100, (h.progress / h.duration) * 100).toFixed(1) : 0;
       return `<div class="continue-card" data-anime="${escapeHTML(g.anime_id)}" onclick="resumeFromHistory(this.dataset.anime)">
         <div class="continue-thumb-wrap">
-          <img class="continue-thumb" src="${escapeHTML(h.thumbnail)}" alt="" onerror="this.style.opacity=0">
+          <img class="continue-thumb" src="${escapeHTML(shrinkPosterUrl(h.thumbnail, false))}" alt="" onerror="this.style.opacity=0">
           <div class="continue-progress"><div class="continue-fill" style="width:${pct}%"></div></div>
         </div>
         <div class="continue-info">
@@ -241,7 +241,7 @@ function showResolvePicker(candidates, card) {
     const al = c.anilist || {};
     const meta = [al.format, c.eps_avail ? c.eps_avail + ' episodes' : '', al.seasonYear]
       .filter(Boolean).map(escapeHTML).join(' · ');
-    const thumb = escapeHTML(c.thumbnail || al.coverImage?.large || '');
+    const thumb = escapeHTML(lowPosterUrl(al, c.thumbnail, true));
     return `<button class="resolve-row" onclick="pickResolvedAnime(${i})">
       <img class="resolve-thumb" src="${thumb}" alt="" onerror="this.style.visibility='hidden'">
       <span class="resolve-info">

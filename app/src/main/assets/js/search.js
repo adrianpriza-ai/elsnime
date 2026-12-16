@@ -276,6 +276,36 @@ async function loadTags(force = false) {
   renderGenreGrid();
 }
 
+// Merge local-index matches with fresh network results. Duplicates (same
+// normalized title) keep the local position but use the fresh network card,
+// so the list does not jump around and stale saved metadata is replaced.
+function mergeSearchResults(local, remote) {
+  const posByKey = new Map();
+  const out = [];
+  const keyOf = r => {
+    if (!r) return '';
+    const al = r.anilist || {};
+    const title = (al.title && (al.title.english || al.title.romaji)) || r.title || r.raw_title || '';
+    const norm = normalizeTitle(title);
+    if (norm) return 't:' + norm;
+    const id = r.id != null && String(r.id) !== 'null' ? String(r.id) : '';
+    return id ? 'id:' + id : '';
+  };
+  [Array.isArray(local) ? local : [], Array.isArray(remote) ? remote : []].forEach((list, source) => {
+    list.forEach(r => {
+      const k = keyOf(r);
+      if (!k) return;
+      if (posByKey.has(k)) {
+        if (source === 1) out[posByKey.get(k)] = r;
+        return;
+      }
+      posByKey.set(k, out.length);
+      out.push(r);
+    });
+  });
+  return out;
+}
+
 async function doSearch(q, tag = '') {
   if (!q && !tag) return;
   const seq = ++searchSeq;
@@ -283,19 +313,39 @@ async function doSearch(q, tag = '') {
   el.innerHTML =
     '<div class="section-title searching"><span class="searching-dot"></span>Searching…</div>' +
     skeletonListHTML(8);
+  // Local SQLite index first: saved titles render immediately (and offline)
+  // while the network request runs in the background. Text queries only; tag
+  // searches have no local index.
+  let local = [];
+  if (q && !tag) {
+    const cached = await api.get(`/api/search/local?q=${encodeURIComponent(q)}`).catch(() => null);
+    if (seq !== searchSeq) return;
+    if (Array.isArray(cached) && cached.length) {
+      local = cached;
+      if (filterAdultItems(local).length) renderResults(local, 'Results', q, false);
+    }
+  }
   const query = tag ? `tag=${encodeURIComponent(tag)}` : `q=${encodeURIComponent(q)}&type=${S.settings.sub_lang||'sub'}`;
   const results = await api.get(`/api/search?${query}`).catch(() => null);
   if (seq !== searchSeq) return; // superseded by a newer search or a clear
   // A failed request (e.g. Cloudflare challenge) must say so instead of being
-  // silently shown as "No results found".
+  // silently shown as "No results found". When saved local results exist,
+  // keep them on screen and note that they are saved results only.
   if (results && !Array.isArray(results) && results.error) {
+    if (local.length && filterAdultItems(local).length) {
+      el.insertAdjacentHTML('beforeend',
+        '<div style="color:var(--text-muted);font-size:12px;padding:6px 0">Saved results only — the network search failed.</div>');
+      return;
+    }
     el.innerHTML = `<div class="empty"><div class="empty-icon">!</div>Search failed: ${escapeGenreName(results.error)}</div>`;
     return;
   }
+  const remote = Array.isArray(results) ? results : [];
+  const merged = mergeSearchResults(local, remote);
   // Only record queries that actually matched something — a zero-result or
   // failed query isn't a useful shortcut (and keeps the list cache-friendly).
-  if (q && Array.isArray(results) && results.length) addRecentSearch(q);
-  renderResults(Array.isArray(results) ? results : [], tag ? `Tag: ${escapeGenreName(tag)}` : 'Results', tag ? '' : q, !!tag);
+  if (q && merged.length) addRecentSearch(q);
+  renderResults(merged, tag ? `Tag: ${escapeGenreName(tag)}` : 'Results', tag ? '' : q, !!tag);
 }
 
 function renderResults(results, heading = 'Results', highlight = '', isGenre = false) {

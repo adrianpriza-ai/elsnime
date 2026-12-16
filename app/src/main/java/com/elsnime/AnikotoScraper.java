@@ -32,7 +32,7 @@ public final class AnikotoScraper {
     private static final long TTL_DAY = 86400L, TTL_HOUR = 3600L;
     // AniList media fields mirroring AniDbScraper's search enrichment, so the
     // fallback cards carry the same metadata the primary ones do.
-    private static final String MEDIA_FIELDS = "id idMal format isAdult synonyms title{romaji english native} coverImage{large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres";
+    private static final String MEDIA_FIELDS = "id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres";
     private static final Pattern DATA_ID = Pattern.compile("(?i)\\bdata-id=[\"'](\\d+)[\"']");
     // Newer embed shells drop data-id and only carry the real file id.
     private static final Pattern DATA_REAL_ID = Pattern.compile("(?i)\\bdata-realid=[\"'](\\d+)[\"']");
@@ -176,7 +176,7 @@ public final class AnikotoScraper {
         JSONObject id=newId(anilistId,malId,null,title,numberValue(m.opt("episodes")));
         JSONObject cover=m.optJSONObject("coverImage");
         JSONObject out=new JSONObject().put("id",encodeId(id)).put("title",title).put("raw_title",title).put("anilist",m);
-        if(cover!=null)out.put("thumbnail",firstNonEmpty(cover.optString("extraLarge"),cover.optString("large")));
+        if(cover!=null)out.put("thumbnail",firstNonEmpty(cover.optString("large"),cover.optString("medium"),cover.optString("extraLarge")));
         double episodes=numberValue(m.opt("episodes"));
         if(episodes>0)out.put("episodes",episodes);
         return out;

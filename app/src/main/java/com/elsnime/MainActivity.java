@@ -573,21 +573,28 @@ public final class MainActivity extends Activity {
             if(AnikotoScraper.owns(id)||AnikotoScraper.ownsNumeric(id))return anikoto.stream(id,episode,type);
             return scraper.stream(id,episode,type);
         }
+        // Every catalog array that reaches the UI is also saved to the local
+        // search index, so the Search tab can answer from SQLite instantly and
+        // keep working without a network connection. Indexing is best-effort:
+        // a database failure must never break the catalog response itself.
+        private void indexSafely(JSONArray items){try{db.indexResults(items);}catch(Exception ignored){}}
+        private String indexed(JSONArray items){indexSafely(items);return items.toString();}
         String handle(String method,String rawPath,String body){try{UriParts p=new UriParts(rawPath); String path=p.path;
-            if(method.equals("GET")&&path.equals("/api/search"))return p.q("tag").isEmpty()?searchResults(p.q("q"),p.q("type","sub")).toString():scraper.searchTag(p.q("tag")).toString();
-            if(method.equals("GET")&&path.equals("/api/browse"))return scraper.searchTags(p.q("tags").split(","),p.q("q"),p.q("sort"),p.pInt("page",1),p.q("adult").equals("on")).toString();
+            if(method.equals("GET")&&path.equals("/api/search/local"))return db.searchIndex(p.q("q"),p.pInt("limit",20)).toString();
+            if(method.equals("GET")&&path.equals("/api/search"))return indexed(p.q("tag").isEmpty()?searchResults(p.q("q"),p.q("type","sub")):scraper.searchTag(p.q("tag")));
+            if(method.equals("GET")&&path.equals("/api/browse")){JSONObject br=scraper.searchTags(p.q("tags").split(","),p.q("q"),p.q("sort"),p.pInt("page",1),p.q("adult").equals("on"));JSONArray brr=br.optJSONArray("results");if(brr!=null)indexSafely(brr);return br.toString();}
             if(method.equals("GET")&&path.equals("/api/episodes"))return new JSONObject().put("episodes",episodesResults(p.q("id"),p.q("type","sub"))).toString();
             if(method.equals("GET")&&path.equals("/api/stream"))return streamResult(p.q("id"),p.q("episode"),p.q("type","sub")).toString();
-            if(method.equals("GET")&&path.equals("/api/trending"))return scraper.trending().toString();
-            if(method.equals("GET")&&path.equals("/api/popular"))return scraper.trending().toString();
+            if(method.equals("GET")&&path.equals("/api/trending"))return indexed(scraper.trending());
+            if(method.equals("GET")&&path.equals("/api/popular"))return indexed(scraper.trending());
             if(method.equals("GET")&&path.equals("/api/anime"))return scraper.anime(p.q("id"),p.q("type","sub")).toString();
             if(method.equals("POST")&&path.equals("/api/resolve"))return scraper.resolve(new JSONObject(body)).toString();
             if(method.equals("GET")&&path.equals("/api/tags"))return scraper.tags().toString();
             if(method.equals("GET")&&path.equals("/api/aniskip"))return scraper.skipTimes(p.q("title"), p.q("episode")).toString();
-            if(method.equals("GET")&&path.equals("/api/home"))return new JSONObject().put("trending",scraper.trending()).put("history",db.history()).put("alltime",scraper.allTimePopular()).put("upcoming",scraper.upcoming()).put("newepisodes",scraper.newEpisodes()).toString();
-            if(method.equals("GET")&&path.equals("/api/alltime"))return scraper.allTimePopular().toString();
-            if(method.equals("GET")&&path.equals("/api/upcoming"))return scraper.upcoming().toString();
-            if(method.equals("GET")&&path.equals("/api/new-episodes"))return scraper.newEpisodes().toString();
+            if(method.equals("GET")&&path.equals("/api/home")){JSONArray tr=scraper.trending(),at=scraper.allTimePopular(),up=scraper.upcoming(),ne=scraper.newEpisodes();indexSafely(tr);indexSafely(at);indexSafely(up);indexSafely(ne);return new JSONObject().put("trending",tr).put("history",db.history()).put("alltime",at).put("upcoming",up).put("newepisodes",ne).toString();}
+            if(method.equals("GET")&&path.equals("/api/alltime"))return indexed(scraper.allTimePopular());
+            if(method.equals("GET")&&path.equals("/api/upcoming"))return indexed(scraper.upcoming());
+            if(method.equals("GET")&&path.equals("/api/new-episodes"))return indexed(scraper.newEpisodes());
             if(path.equals("/api/history")&&method.equals("GET"))return db.history(p.q("anime_id")).toString();
             if(path.equals("/api/history")&&method.equals("POST")){db.save(new JSONObject(body));return ok();}
             // Clear-all (Settings > Clear history): one DELETE, no fetch needed.
@@ -613,9 +620,11 @@ public final class MainActivity extends Activity {
     static final class HistoryDb extends SQLiteOpenHelper {
         private static final int MAX_CACHE_ENTRIES = 250;
         private volatile long lastSweep = 0;
-        HistoryDb(Context c){super(c,"elsnime.db",null,3);}
-        public void onCreate(SQLiteDatabase d){d.execSQL("CREATE TABLE history(id INTEGER PRIMARY KEY AUTOINCREMENT,anime_id TEXT NOT NULL,anime_title TEXT NOT NULL,episode TEXT NOT NULL,progress REAL DEFAULT 0,duration REAL DEFAULT 0,thumbnail TEXT DEFAULT '',last_watched INTEGER DEFAULT (strftime('%s','now')),UNIQUE(anime_id,episode))");d.execSQL("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)");d.execSQL("CREATE TABLE cache(key TEXT PRIMARY KEY,value TEXT NOT NULL,expires_at INTEGER NOT NULL,last_updated INTEGER NOT NULL DEFAULT 0)");d.execSQL("CREATE TABLE followed(anime_id TEXT PRIMARY KEY,anime_title TEXT NOT NULL,thumbnail TEXT DEFAULT '',last_known_eps TEXT DEFAULT '0',anilist_json TEXT DEFAULT '{}',followed_at INTEGER DEFAULT (strftime('%s','now')))");}
-        public void onUpgrade(SQLiteDatabase d,int a,int b){d.execSQL("CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY,value TEXT NOT NULL,expires_at INTEGER NOT NULL,last_updated INTEGER NOT NULL DEFAULT 0)");if(a<3){try{d.execSQL("ALTER TABLE cache ADD COLUMN last_updated INTEGER NOT NULL DEFAULT 0");}catch(Exception ignored){}}try{d.execSQL("CREATE TABLE IF NOT EXISTS followed(anime_id TEXT PRIMARY KEY,anime_title TEXT NOT NULL,thumbnail TEXT DEFAULT '',last_known_eps TEXT DEFAULT '0',anilist_json TEXT DEFAULT '{}',followed_at INTEGER DEFAULT (strftime('%s','now')))");}catch(Exception ignored){}}
+        HistoryDb(Context c){super(c,"elsnime.db",null,4);}
+        private static final String CREATE_INDEX_TABLE="CREATE TABLE IF NOT EXISTS anime_index(key TEXT PRIMARY KEY,title TEXT NOT NULL,title_norm TEXT NOT NULL,thumbnail TEXT DEFAULT '',payload TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT 0)";
+        private static final String CREATE_INDEX_TITLE="CREATE INDEX IF NOT EXISTS idx_anime_index_title_norm ON anime_index(title_norm)";
+        public void onCreate(SQLiteDatabase d){d.execSQL("CREATE TABLE history(id INTEGER PRIMARY KEY AUTOINCREMENT,anime_id TEXT NOT NULL,anime_title TEXT NOT NULL,episode TEXT NOT NULL,progress REAL DEFAULT 0,duration REAL DEFAULT 0,thumbnail TEXT DEFAULT '',last_watched INTEGER DEFAULT (strftime('%s','now')),UNIQUE(anime_id,episode))");d.execSQL("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)");d.execSQL("CREATE TABLE cache(key TEXT PRIMARY KEY,value TEXT NOT NULL,expires_at INTEGER NOT NULL,last_updated INTEGER NOT NULL DEFAULT 0)");d.execSQL("CREATE TABLE followed(anime_id TEXT PRIMARY KEY,anime_title TEXT NOT NULL,thumbnail TEXT DEFAULT '',last_known_eps TEXT DEFAULT '0',anilist_json TEXT DEFAULT '{}',followed_at INTEGER DEFAULT (strftime('%s','now')))");d.execSQL(CREATE_INDEX_TABLE);d.execSQL(CREATE_INDEX_TITLE);}
+        public void onUpgrade(SQLiteDatabase d,int a,int b){d.execSQL("CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY,value TEXT NOT NULL,expires_at INTEGER NOT NULL,last_updated INTEGER NOT NULL DEFAULT 0)");if(a<3){try{d.execSQL("ALTER TABLE cache ADD COLUMN last_updated INTEGER NOT NULL DEFAULT 0");}catch(Exception ignored){}}try{d.execSQL("CREATE TABLE IF NOT EXISTS followed(anime_id TEXT PRIMARY KEY,anime_title TEXT NOT NULL,thumbnail TEXT DEFAULT '',last_known_eps TEXT DEFAULT '0',anilist_json TEXT DEFAULT '{}',followed_at INTEGER DEFAULT (strftime('%s','now')))");}catch(Exception ignored){}try{d.execSQL(CREATE_INDEX_TABLE);d.execSQL(CREATE_INDEX_TITLE);}catch(Exception ignored){}}
         String cacheGet(String key){
             maybeSweep();
             try(Cursor c=getReadableDatabase().query("cache",new String[]{"value","expires_at"},"key=?",new String[]{key},null,null,null)){
@@ -767,6 +776,187 @@ public final class MainActivity extends Activity {
         void updateFollowEps(String animeId,String eps){
             ContentValues v=new ContentValues();v.put("last_known_eps",eps);
             getWritableDatabase().update("followed",v,"anime_id=?",new String[]{animeId});
+        }
+
+        //  Local search index: titles from catalog/search responses, kept in
+        //  SQLite so search can show saved results instantly and offline.
+        private static final int MAX_INDEX_ENTRIES = 2500;
+
+        static String indexNormalize(String value) {
+            if (value == null) return "";
+            String s = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "");
+            return s.toLowerCase(java.util.Locale.US).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        }
+
+        private static String cleanField(String value) {
+            return value == null || "null".equals(value) ? "" : value;
+        }
+
+        private static String indexTitle(JSONObject card) {
+            String title = cleanField(card.optString("title"));
+            if (title.isEmpty()) title = cleanField(card.optString("raw_title"));
+            JSONObject al = card.optJSONObject("anilist");
+            if (title.isEmpty() && al != null) {
+                JSONObject t = al.optJSONObject("title");
+                if (t != null) title = cleanField(t.optString("english", t.optString("romaji", t.optString("native"))));
+            }
+            return title;
+        }
+
+        private static String indexNormText(JSONObject card) {
+            StringBuilder sb = new StringBuilder();
+            appendIndexText(sb, cleanField(card.optString("title")));
+            appendIndexText(sb, cleanField(card.optString("raw_title")));
+            JSONObject al = card.optJSONObject("anilist");
+            if (al != null) {
+                JSONObject t = al.optJSONObject("title");
+                if (t != null) {
+                    appendIndexText(sb, cleanField(t.optString("english")));
+                    appendIndexText(sb, cleanField(t.optString("romaji")));
+                    appendIndexText(sb, cleanField(t.optString("native")));
+                }
+                JSONArray syn = al.optJSONArray("synonyms");
+                if (syn != null) {
+                    for (int i = 0; i < syn.length() && i < 10; i++) appendIndexText(sb, cleanField(syn.optString(i)));
+                }
+            }
+            return sb.toString().trim();
+        }
+
+        private static void appendIndexText(StringBuilder sb, String value) {
+            String norm = indexNormalize(value);
+            if (norm.isEmpty()) return;
+            if (sb.indexOf(norm) >= 0) return;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(norm);
+        }
+
+        private static String indexKey(JSONObject card, String norm) {
+            String id = cleanField(card.optString("id"));
+            if (!id.isEmpty()) return "id:" + id;
+            JSONObject al = card.optJSONObject("anilist");
+            if (al != null) {
+                int alId = al.optInt("id", 0);
+                if (alId > 0) return "al-" + alId;
+            }
+            return "t:" + norm.substring(0, Math.min(norm.length(), 120));
+        }
+
+        void indexResults(JSONArray items) {
+            if (items == null || items.length() == 0) return;
+            SQLiteDatabase d = getWritableDatabase();
+            d.beginTransaction();
+            try {
+                long now = System.currentTimeMillis() / 1000;
+                int added = 0;
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject card = items.optJSONObject(i);
+                    if (card == null) continue;
+                    String title = indexTitle(card);
+                    if (title.isEmpty() || title.length() > 400) continue;
+                    String norm = indexNormText(card);
+                    if (norm.isEmpty()) continue;
+                    if (norm.length() > 600) norm = norm.substring(0, 600).trim();
+                    String key = indexKey(card, norm);
+                    ContentValues v = new ContentValues();
+                    v.put("key", key);
+                    v.put("title", title);
+                    v.put("title_norm", norm);
+                    v.put("thumbnail", cleanField(card.optString("thumbnail")));
+                    v.put("payload", card.toString());
+                    v.put("updated_at", now);
+                    try {
+                        d.insertWithOnConflict("anime_index", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+                        added++;
+                    } catch (Exception ignored) {}
+                }
+                if (added > 0) trimIndex(d);
+                d.setTransactionSuccessful();
+            } finally {
+                d.endTransaction();
+            }
+        }
+
+        private void trimIndex(SQLiteDatabase d) {
+            try {
+                long count;
+                try (Cursor c = d.rawQuery("SELECT COUNT(*) FROM anime_index", null)) {
+                    c.moveToFirst();
+                    count = c.getLong(0);
+                }
+                long excess = count - MAX_INDEX_ENTRIES;
+                if (excess <= 0) return;
+                java.util.List<String> stale = new java.util.ArrayList<>();
+                try (Cursor c = d.query("anime_index", new String[]{"key"}, null, null, null, null, "updated_at ASC", String.valueOf(excess))) {
+                    while (c.moveToNext()) stale.add(c.getString(0));
+                }
+                for (String key : stale) d.delete("anime_index", "key=?", new String[]{key});
+            } catch (Exception ignored) {}
+        }
+
+        private static int indexScore(String norm, String query, String[] tokens) {
+            int score = 0;
+            for (String tok : tokens) {
+                int pos = norm.indexOf(tok);
+                if (pos < 0) return -1;
+                if (pos == 0 || norm.charAt(pos - 1) == ' ') score += 20;
+                else score += 5;
+            }
+            if (norm.startsWith(query)) score += 30;
+            if (norm.equals(query)) score += 50;
+            return score;
+        }
+
+        private void collectIndexHits(String where, String[] args, String query, String[] tokens, java.util.List<Object[]> hits) {
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT payload,title_norm FROM anime_index WHERE " + where + " ORDER BY updated_at DESC LIMIT 200", args)) {
+                while (c.moveToNext()) {
+                    String payload = c.getString(0);
+                    String norm = c.getString(1);
+                    if (payload == null || norm == null) continue;
+                    int score = indexScore(norm, query, tokens);
+                    if (score >= 0) hits.add(new Object[]{payload, score});
+                }
+            } catch (Exception ignored) {}
+        }
+
+        JSONArray searchIndex(String rawQuery, int limit) {
+            JSONArray out = new JSONArray();
+            final String query = indexNormalize(rawQuery);
+            if (query.isEmpty()) return out;
+            final int max = Math.max(1, Math.min(limit, 40));
+            final String[] tokens = query.split(" ");
+            java.util.List<Object[]> hits = new java.util.ArrayList<>();
+            // Indexed range scan for the common prefix case (title_norm is indexed).
+            String first = tokens[0];
+            collectIndexHits("title_norm >= ? AND title_norm < ?", new String[]{first, first + "\uffff"}, query, tokens, hits);
+            // Fallback substring scan catches word matches later in the title.
+            if (hits.size() < max) {
+                StringBuilder where = new StringBuilder();
+                java.util.List<String> args = new java.util.ArrayList<>();
+                for (String tok : tokens) {
+                    if (tok.isEmpty()) continue;
+                    if (where.length() > 0) where.append(" AND ");
+                    where.append("title_norm LIKE ?");
+                    args.add("%" + tok + "%");
+                }
+                if (where.length() > 0) collectIndexHits(where.toString(), args.toArray(new String[0]), query, tokens, hits);
+            }
+            hits.sort((a, b) -> Integer.compare((Integer) b[1], (Integer) a[1]));
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (Object[] hit : hits) {
+                if (out.length() >= max) break;
+                String payload = (String) hit[0];
+                try {
+                    JSONObject card = new JSONObject(payload);
+                    String key = indexNormalize(indexTitle(card));
+                    if (key.isEmpty()) key = payload;
+                    if (!seen.add(key)) continue;
+                    out.put(card);
+                } catch (Exception ignored) {}
+            }
+            return out;
         }
     }
 }

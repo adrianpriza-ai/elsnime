@@ -177,7 +177,7 @@ async function playEpisode(ep, index) {
 
   // YouTube-style channel row: poster avatar + anime meta + sub/dub toggle
   document.getElementById('player-avatar').src =
-    al.coverImage?.extraLarge || al.coverImage?.large || S.anime?.thumbnail || '';
+    lowPosterUrl(al, S.anime?.thumbnail, true);
   document.getElementById('watch-channel-name').textContent = title;
   const subBits = [];
   if (al.seasonYear) subBits.push(al.seasonYear);
@@ -322,10 +322,7 @@ function loadStream(url, type, master, referer, resumeAt) {
 
   // Cover art as the poster: the box shows it while the stream loads
   // instead of a blank black rectangle (same image as the channel avatar).
-  const poster =
-    S.anime?.anilist?.coverImage?.extraLarge ||
-    S.anime?.anilist?.coverImage?.large ||
-    S.anime?.thumbnail || '';
+  const poster = lowPosterUrl(S.anime?.anilist, S.anime?.thumbnail, false);
 
   const initPlayer = () => {
     player = new Plyr(v, {
@@ -560,7 +557,7 @@ async function markWatched() {
   await api.post('/api/watched', {
     anime_id:    S.anime.id,
     anime_title: al.title?.english || S.anime.title,
-    thumbnail:   al.coverImage?.large || S.anime.thumbnail || '',
+    thumbnail:   lowPosterUrl(al, S.anime.thumbnail, false),
     episodes:    S.episodes,
     upto_index:  S.currentEp.index,
   }).catch(() => {});

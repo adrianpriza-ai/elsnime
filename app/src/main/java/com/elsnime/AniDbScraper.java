@@ -149,14 +149,14 @@ public final class AniDbScraper {
 
     public JSONArray trending() throws Exception { return cachedArray("trending",TTL_DAY,this::trendingUncached); }
     private JSONArray trendingUncached() throws Exception {
-        String gql="query{Page(page:1,perPage:24){media(type:ANIME,sort:TRENDING_DESC,status_not:NOT_YET_RELEASED){id idMal format isAdult synonyms title{romaji english native} coverImage{large extraLarge} bannerImage averageScore episodes status seasonYear countryOfOrigin description(asHtml:false) genres}}}";
+        String gql="query{Page(page:1,perPage:24){media(type:ANIME,sort:TRENDING_DESC,status_not:NOT_YET_RELEASED){id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear countryOfOrigin description(asHtml:false) genres}}}";
         return anilistToCards(postJson(ANILIST,new JSONObject().put("query",gql)));
     }
 
     /** All-time most popular anime on AniList. */
     public JSONArray allTimePopular() throws Exception {
         return cachedArray("alltime",TTL_DAY,()->{
-            String gql="query{Page(page:1,perPage:24){media(type:ANIME,sort:POPULARITY_DESC){id idMal format isAdult synonyms title{romaji english native} coverImage{large extraLarge} bannerImage averageScore episodes status seasonYear countryOfOrigin description(asHtml:false) genres}}}";
+            String gql="query{Page(page:1,perPage:24){media(type:ANIME,sort:POPULARITY_DESC){id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear countryOfOrigin description(asHtml:false) genres}}}";
             return anilistToCards(postJson(ANILIST,new JSONObject().put("query",gql)));
         });
     }
@@ -164,7 +164,7 @@ public final class AniDbScraper {
     /** Upcoming / not-yet-released anime sorted by popularity. */
     public JSONArray upcoming() throws Exception {
         return cachedArray("upcoming",TTL_DAY,()->{
-            String gql="query{Page(page:1,perPage:24){media(type:ANIME,status:NOT_YET_RELEASED,sort:POPULARITY_DESC){id idMal format isAdult synonyms title{romaji english native} coverImage{large extraLarge} bannerImage averageScore episodes status seasonYear nextAiringEpisode{episode airingAt} countryOfOrigin description(asHtml:false) genres}}}";
+            String gql="query{Page(page:1,perPage:24){media(type:ANIME,status:NOT_YET_RELEASED,sort:POPULARITY_DESC){id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear nextAiringEpisode{episode airingAt} countryOfOrigin description(asHtml:false) genres}}}";
             return anilistToCards(postJson(ANILIST,new JSONObject().put("query",gql)));
         });
     }
@@ -172,7 +172,7 @@ public final class AniDbScraper {
     /** Recently-updated airing anime (new episodes). */
     public JSONArray newEpisodes() throws Exception {
         return cachedArray("newepisodes",TTL_HOUR,()->{
-            String gql="query{Page(page:1,perPage:24){media(type:ANIME,status:RELEASING,sort:UPDATED_AT_DESC){id idMal format isAdult synonyms title{romaji english native} coverImage{large extraLarge} bannerImage averageScore episodes status seasonYear nextAiringEpisode{episode airingAt} countryOfOrigin description(asHtml:false) genres}}}";
+            String gql="query{Page(page:1,perPage:24){media(type:ANIME,status:RELEASING,sort:UPDATED_AT_DESC){id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear nextAiringEpisode{episode airingAt} countryOfOrigin description(asHtml:false) genres}}}";
             return anilistToCards(postJson(ANILIST,new JSONObject().put("query",gql)));
         });
     }
@@ -264,7 +264,7 @@ public final class AniDbScraper {
      *  query level when the caller asks for it. */
     private JSONArray anilistTagQuery(List<String> genres,List<String> alTags,String query,String sort,int page,boolean adult) throws Exception {
         boolean isTag=alTags.size()>0;
-        String fields="id idMal format isAdult synonyms title{romaji english native} coverImage{large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres";
+        String fields="id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres";
         String gql=isTag
             ?"query($g:[String],$t:[String],$q:String,$s:[MediaSort],$p:Int){Page(page:$p,perPage:24){media(type:ANIME,genre_in:$g,tag_in:$t,search:$q,sort:$s,isAdult:false){"+fields+"}}}"
             :"query($g:[String],$q:String,$s:[MediaSort],$p:Int){Page(page:$p,perPage:24){media(type:ANIME,genre_in:$g,search:$q,sort:$s,isAdult:false){"+fields+"}}}";
@@ -392,9 +392,9 @@ public final class AniDbScraper {
     }
 
     private JSONArray enrich(JSONArray input,int limit) throws Exception { JSONArray out=new JSONArray();for(int i=0;i<input.length()&&i<limit;i++){JSONObject item=input.optJSONObject(i);if(item==null)continue;try{item.put("anilist",aniList(item.optString("title")));}catch(Exception ignored){}out.put(item);}return out; }
-    private JSONObject aniList(String title) throws Exception {String q="query($search:String){Media(search:$search,type:ANIME){id idMal format isAdult synonyms title{romaji english native} coverImage{large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres}}";return postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("search",title))).optJSONObject("data").optJSONObject("Media");}
+    private JSONObject aniList(String title) throws Exception {String q="query($search:String){Media(search:$search,type:ANIME){id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres}}";return postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("search",title))).optJSONObject("data").optJSONObject("Media");}
     private JSONObject jikan(String path) throws Exception{return json(get(JIKAN+path,"https://jikan.moe/","https://jikan.moe"));}
-    private JSONObject normalizeJikan(JSONObject entry)throws Exception{JSONObject d=entry.optJSONObject("data");if(d==null)d=entry;JSONObject images=d.optJSONObject("images"),jpg=images==null?null:images.optJSONObject("jpg"),webp=images==null?null:images.optJSONObject("webp");String title=d.optString("title");if(title.isEmpty())title=d.optString("title_english",d.optString("title_japanese"));JSONObject titles=new JSONObject().put("english",d.optString("title_english",title)).put("romaji",title);JSONObject cover=new JSONObject().put("large",jpg==null?"":jpg.optString("large_image_url",jpg.optString("image_url"))).put("extraLarge",webp==null?"":webp.optString("large_image_url",webp.optString("image_url")));JSONArray genres=new JSONArray(),gs=d.optJSONArray("genres");if(gs!=null)for(int i=0;i<gs.length();i++)genres.put(gs.optJSONObject(i).optString("name"));JSONObject al=new JSONObject().put("title",titles).put("coverImage",cover).put("averageScore",d.optDouble("score")*10).put("episodes",d.opt("episodes")).put("status",d.optString("status")).put("seasonYear",d.opt("year")).put("description",d.optString("synopsis")).put("genres",genres).put("isAdult",d.optString("rating").toLowerCase().startsWith("rx"));return new JSONObject().put("id",JSONObject.NULL).put("jikan_id",d.optInt("mal_id")).put("title",title).put("thumbnail",webp==null?"":webp.optString("image_url")).put("score",d.opt("score")).put("anilist",al);}
+    private JSONObject normalizeJikan(JSONObject entry)throws Exception{JSONObject d=entry.optJSONObject("data");if(d==null)d=entry;JSONObject images=d.optJSONObject("images"),jpg=images==null?null:images.optJSONObject("jpg"),webp=images==null?null:images.optJSONObject("webp");String title=d.optString("title");if(title.isEmpty())title=d.optString("title_english",d.optString("title_japanese"));JSONObject titles=new JSONObject().put("english",d.optString("title_english",title)).put("romaji",title);String jSmall=jpg==null?"":jpg.optString("small_image_url",jpg.optString("image_url"));String jMid=jpg==null?"":jpg.optString("image_url",jSmall);String jLarge=jpg==null?"":jpg.optString("large_image_url",jMid);String wSmall=webp==null?"":webp.optString("small_image_url",webp.optString("image_url"));String wMid=webp==null?"":webp.optString("image_url",wSmall);String wLarge=webp==null?"":webp.optString("large_image_url",wMid);JSONObject cover=new JSONObject().put("medium",wSmall.isEmpty()?jSmall:wSmall).put("large",wMid.isEmpty()?jMid:wMid).put("extraLarge",wLarge.isEmpty()?jLarge:wLarge);JSONArray genres=new JSONArray(),gs=d.optJSONArray("genres");if(gs!=null)for(int i=0;i<gs.length();i++)genres.put(gs.optJSONObject(i).optString("name"));JSONObject al=new JSONObject().put("title",titles).put("coverImage",cover).put("averageScore",d.optDouble("score")*10).put("episodes",d.opt("episodes")).put("status",d.optString("status")).put("seasonYear",d.opt("year")).put("description",d.optString("synopsis")).put("genres",genres).put("isAdult",d.optString("rating").toLowerCase().startsWith("rx"));return new JSONObject().put("id",JSONObject.NULL).put("jikan_id",d.optInt("mal_id")).put("title",title).put("thumbnail",wMid.isEmpty()?jMid:wMid).put("score",d.opt("score")).put("anilist",al);}
 
     private String findEpisodeId(Object value,String wanted){if(value instanceof JSONObject){JSONObject o=(JSONObject)value;if(o.has("id")&&wanted.equals(o.optString("number")))return o.optString("id");for(Iterator<String> it=o.keys();it.hasNext();){String found=findEpisodeId(o.opt(it.next()),wanted);if(!found.isEmpty())return found;}}else if(value instanceof JSONArray){JSONArray a=(JSONArray)value;for(int i=0;i<a.length();i++){String found=findEpisodeId(a.opt(i),wanted);if(!found.isEmpty())return found;}}return "";}
     private void collectEpisodeNumbers(Object value,List<String> out){if(value instanceof JSONObject){JSONObject o=(JSONObject)value;if(o.has("id")&&o.has("number")){String n=o.optString("number");if(!n.isEmpty())out.add(n);}for(Iterator<String> it=o.keys();it.hasNext();)collectEpisodeNumbers(o.opt(it.next()),out);}else if(value instanceof JSONArray){JSONArray a=(JSONArray)value;for(int i=0;i<a.length();i++)collectEpisodeNumbers(a.opt(i),out);}}

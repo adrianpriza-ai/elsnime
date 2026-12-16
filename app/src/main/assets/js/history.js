@@ -16,7 +16,7 @@ function saveProgress(ep, progress, duration, force) {
     episode:     ep,
     progress,
     duration,
-    thumbnail:   local ? local.thumbnail : (S.anime.anilist?.coverImage?.large || S.anime.thumbnail || ''),
+    thumbnail:   local ? local.thumbnail : lowPosterUrl(S.anime.anilist, S.anime.thumbnail, false),
   };
   if (window.AndroidApi) {
     return new Promise(resolve => {
@@ -148,7 +148,7 @@ async function loadHistory() {
     const pct = h.duration > 0 ? Math.min(100, (h.progress / h.duration) * 100).toFixed(1) : 0;
     const ago = timeAgo(g.last_watched);
     return `<div class="history-card" data-anime="${escapeHTML(g.anime_id)}" onclick="resumeFromHistory(this.dataset.anime)">
-      <img class="history-thumb" src="${escapeHTML(h.thumbnail)}" alt="" onerror="this.style.background='var(--bg-secondary)'">
+      <img class="history-thumb" src="${escapeHTML(shrinkPosterUrl(h.thumbnail, true))}" alt="" onerror="this.style.background='var(--bg-secondary)'">
       <div class="history-info">
         <div>
           <div class="history-title">${escapeHTML(g.anime_title)}</div>

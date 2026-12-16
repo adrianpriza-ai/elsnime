@@ -25,7 +25,7 @@ async function openAnime(anime) {
     hero.classList.add('no-banner');
   }
 
-  document.getElementById('detail-cover').src = al.coverImage?.extraLarge || al.coverImage?.large || anime.thumbnail || '';
+  document.getElementById('detail-cover').src = lowPosterUrl(al, anime.thumbnail, false);
   document.getElementById('detail-title').textContent = al.title?.english || anime.title;
   document.getElementById('detail-subtitle').textContent = al.title?.romaji || '';
 
@@ -191,7 +191,7 @@ function episodeRowHTML(ep, i, historyMap, isActive, isUpNext) {
     else if (ratio > 0.05) { stateClass = 'partial'; stateLabel = 'In progress'; }
   }
   const al = S.anime?.anilist || {};
-  const img = al.coverImage?.extraLarge || al.coverImage?.large || S.anime?.thumbnail || '';
+  const img = lowPosterUrl(al, S.anime?.thumbnail, true);
   const meta = [];
   if (isActive) meta.push('Now playing');
   if (stateLabel) meta.push(stateLabel);
@@ -271,7 +271,7 @@ async function toggleFollow() {
   }
   const al = S.anime.anilist || {};
   const title = al.title?.english || al.title?.romaji || S.anime.title || 'Anime';
-  const thumbnail = al.coverImage?.extraLarge || al.coverImage?.large || S.anime.thumbnail || '';
+  const thumbnail = lowPosterUrl(al, S.anime.thumbnail, false);
   const hasAnidb = isAnidbId(aid);
   try {
     if (followState) {

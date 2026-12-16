@@ -199,7 +199,7 @@ async function renderFollowing() {
       const aid = String(f.anime_id || '').replace(/'/g, '');
       const eps = f.last_known_eps || '?';
       return `<div class="watchlater-card" onclick="openFollowedAnime('${aid}')">
-        <img src="${escapeHTML(f.thumbnail || '')}" alt="" loading="lazy" onerror="this.style.background='var(--surface-2)'">
+        <img src="${escapeHTML(shrinkPosterUrl(f.thumbnail, false))}" alt="" loading="lazy" onerror="this.style.background='var(--surface-2)'">
         <button class="watchlater-remove" onclick="event.stopPropagation();unfollowFromList('${aid}')" title="Unfollow" aria-label="Unfollow">
           <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
@@ -356,6 +356,30 @@ function getMpvStatus() {
 
 //  Shared rendering helpers 
 
+// Low-data posters: AniList serves covers in sizes — /large/ (~460px, the API's
+// extraLarge), /medium/ (~230px, the API's large) and /small/ (~100px, the
+// API's medium). Prefer the smaller variants everywhere and shrink old stored
+// URLs so saved history/watch-later entries also stop fetching big covers.
+function shrinkPosterUrl(url, small) {
+  let u = String(url == null ? '' : url);
+  if (u.indexOf('/anilistcdn/') === -1) return u;
+  if (small) {
+    return u.replace('/cover/large/', '/cover/small/').replace('/cover/medium/', '/cover/small/');
+  }
+  return u.replace('/cover/large/', '/cover/medium/');
+}
+
+// Pick the best low-data cover from an AniList object with a fallback URL.
+// small = true targets tiny row/list thumbs (~100px), false targets cards and
+// detail art (~230px). Never selects extraLarge.
+function lowPosterUrl(anilist, fallback, small) {
+  const cover = (anilist && anilist.coverImage) || {};
+  const url = small
+    ? (cover.medium || cover.large || fallback || '')
+    : (cover.large || cover.medium || fallback || '');
+  return shrinkPosterUrl(url, small);
+}
+
 // Escapes text for innerHTML and, when a search term is given, wraps the first
 // case-insensitive match in <mark> so search results show why they matched.
 function highlightTitle(title, term) {
@@ -371,9 +395,9 @@ function highlightTitle(title, term) {
     esc(raw.slice(idx + term.length));
 }
 
-function animeCardHTML(r, highlight) {
+function animeCardHTML(r, highlight, small) {
   const al = r.anilist || {};
-  const img = al.coverImage?.extraLarge || al.coverImage?.large || r.thumbnail || '';
+  const img = lowPosterUrl(r.anilist, r.thumbnail, small);
   const title = al.title?.english || al.title?.romaji || r.title || 'Unknown';
   const score = al.averageScore ? `${al.averageScore/10}/10` : '';
   // encodeURIComponent intentionally leaves apostrophes untouched; escape
@@ -415,7 +439,7 @@ function animeListHTML(items, title, highlight) {
   if (!visible.length) return '';
   return `<div class="section-head"><div class="section-title">${title}</div></div>` +
     '<div class="anime-list">' +
-    visible.map(r => animeCardHTML(r, highlight)).join('') + '</div>';
+    visible.map(r => animeCardHTML(r, highlight, true)).join('') + '</div>';
 }
 
 // Skeleton placeholder shaped like a horizontal row (used while fetching).
