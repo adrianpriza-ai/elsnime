@@ -191,6 +191,9 @@ function bindGenreChip(chip) {
     }
     chip.classList.add('active');
     // Genre search keeps the input box empty — the tag and chip mark the filter.
+    clearTimeout(searchTimer);
+    searchInput.value = '';
+    updateSearchClear();
     renderActiveFilter();
     updateRecentVisibility();
     document.getElementById('trending-section').style.display = 'none';
@@ -312,32 +315,40 @@ async function doSearch(q, tag = '') {
   const el = document.getElementById('search-results');
   el.innerHTML =
     '<div class="section-title searching"><span class="searching-dot"></span>Searching…</div>' +
-    skeletonListHTML(8);
+    skeletonGridHTML(8);
+  const query = tag ? `tag=${encodeURIComponent(tag)}` : `q=${encodeURIComponent(q)}&type=${S.settings.sub_lang||'sub'}`;
+  // Start the network request now so it runs in parallel with the local index
+  // lookup; saved results render without waiting for the network.
+  const networkPromise = api.get(`/api/search?${query}`).catch(() => null);
   // Local SQLite index first: saved titles render immediately (and offline)
   // while the network request runs in the background. Text queries only; tag
   // searches have no local index.
   let local = [];
+  let hasLocal = false;
   if (q && !tag) {
     const cached = await api.get(`/api/search/local?q=${encodeURIComponent(q)}`).catch(() => null);
     if (seq !== searchSeq) return;
     if (Array.isArray(cached) && cached.length) {
       local = cached;
-      if (filterAdultItems(local).length) renderResults(local, 'Results', q, false);
+      hasLocal = filterAdultItems(local).length > 0;
+      if (hasLocal) renderResults(local, 'Results', q, false);
     }
   }
-  const query = tag ? `tag=${encodeURIComponent(tag)}` : `q=${encodeURIComponent(q)}&type=${S.settings.sub_lang||'sub'}`;
-  const results = await api.get(`/api/search?${query}`).catch(() => null);
+  const results = await networkPromise;
   if (seq !== searchSeq) return; // superseded by a newer search or a clear
-  // A failed request (e.g. Cloudflare challenge) must say so instead of being
-  // silently shown as "No results found". When saved local results exist,
-  // keep them on screen and note that they are saved results only.
-  if (results && !Array.isArray(results) && results.error) {
-    if (local.length && filterAdultItems(local).length) {
+  // A failed request (e.g. Cloudflare challenge or no connection) must say so
+  // instead of being silently shown as "No results found". When saved local
+  // results exist, keep them on screen and note that they are saved results only.
+  // The backend returns an array on success and an error object on failure.
+  const failed = !Array.isArray(results);
+  if (failed) {
+    if (hasLocal) {
       el.insertAdjacentHTML('beforeend',
         '<div style="color:var(--text-muted);font-size:12px;padding:6px 0">Saved results only — the network search failed.</div>');
       return;
     }
-    el.innerHTML = `<div class="empty"><div class="empty-icon">!</div>Search failed: ${escapeGenreName(results.error)}</div>`;
+    const message = results && results.error ? escapeGenreName(results.error) : 'network request failed';
+    el.innerHTML = `<div class="empty"><div class="empty-icon">!</div>Search failed: ${message}</div>`;
     return;
   }
   const remote = Array.isArray(results) ? results : [];
@@ -366,7 +377,7 @@ function renderResults(results, heading = 'Results', highlight = '', isGenre = f
       '<button type="button" class="empty-action" onclick="clearAllFilters()">Clear search</button></div>';
     return;
   }
-  el.innerHTML = animeListHTML(visible, `${heading} (${visible.length})`, highlight);
+  el.innerHTML = animeGridHTML(visible, `${heading} (${visible.length})`, highlight);
 }
 
 // Wire the search box and chip rows. Runs from boot() once the UI partials

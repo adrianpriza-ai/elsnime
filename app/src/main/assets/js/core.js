@@ -395,9 +395,9 @@ function highlightTitle(title, term) {
     esc(raw.slice(idx + term.length));
 }
 
-function animeCardHTML(r, highlight, small) {
+function animeCardHTML(r, highlight, rank) {
   const al = r.anilist || {};
-  const img = lowPosterUrl(r.anilist, r.thumbnail, small);
+  const img = escapeHTML(lowPosterUrl(r.anilist, r.thumbnail));
   const title = al.title?.english || al.title?.romaji || r.title || 'Unknown';
   const score = al.averageScore ? `${al.averageScore/10}/10` : '';
   // encodeURIComponent intentionally leaves apostrophes untouched; escape
@@ -407,51 +407,25 @@ function animeCardHTML(r, highlight, small) {
   // Cards with a playable AniDB id open directly; everything else is resolved
   // by title+format through openByTitle, which keeps the full anilist context.
   const action = r.id ? `openCatalogCard('${cardId}')` : `openByTitle('${cardId}')`;
+  const badge = rank ? `<span class="card-rank">${rank}</span>` : '';
   return `<div class="anime-card" onclick="${action}">
-    <img src="${img}" alt="${String(title).replace(/"/g, '&quot;')}" loading="lazy" onerror="this.src='';this.style.background='var(--bg-elevated)'">
+    <div class="card-poster-wrap">
+      <img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="this.style.visibility='hidden'">
+      ${badge}
+    </div>
     <div class="card-info">
       <div class="card-title">${highlightTitle(title, highlight)}</div>
-      <div class="card-score">${score}</div>
+      ${score ? `<div class="card-score">${score}</div>` : ''}
     </div>
   </div>`;
 }
 
-function animeGridHTML(items, title, highlight) {
-  return `<div class="section-title">${title}</div><div class="anime-grid">` +
-    filterAdultItems(items).map(r => animeCardHTML(r, highlight)).join('') + '</div>';
-}
-
-// Horizontal scroll row of anime cards — used on the Home and Search tabs.
-function animeRowHTML(items, title, highlight) {
+function animeGridHTML(items, title, highlight, ranked) {
   const visible = filterAdultItems(items);
   if (!visible.length) return '';
-  return `<div class="section-head"><div class="section-title">${title}</div></div>` +
-    '<div class="anime-row">' +
-    visible.map(r => animeCardHTML(r, highlight)).join('') + '</div>';
-}
-
-// Vertical list of anime cards, stacked top-to-bottom — used for Search
-// results (and the Search tab's Popular feed) so results read downward
-// instead of sideways. Cards keep the same markup; CSS turns each one into
-// a compact row with the poster on the left and info on the right.
-function animeListHTML(items, title, highlight) {
-  const visible = filterAdultItems(items);
-  if (!visible.length) return '';
-  return `<div class="section-head"><div class="section-title">${title}</div></div>` +
-    '<div class="anime-list">' +
-    visible.map(r => animeCardHTML(r, highlight, true)).join('') + '</div>';
-}
-
-// Skeleton placeholder shaped like a horizontal row (used while fetching).
-function skeletonRowHTML(count) {
-  return '<div class="anime-row">' +
-    Array(count).fill('<div class="skeleton" style="min-width:120px;aspect-ratio:2/3;border-radius:var(--radius-lg)"></div>').join('') + '</div>';
-}
-
-// Skeleton placeholder shaped like the vertical list (used while fetching).
-function skeletonListHTML(count) {
-  return '<div class="anime-list">' +
-    Array(count).fill('<div class="skeleton skeleton-list-item"></div>').join('') + '</div>';
+  const head = title ? `<div class="section-head"><div class="section-title">${title}</div></div>` : '';
+  return head + '<div class="anime-grid">' +
+    visible.map((r, i) => animeCardHTML(r, highlight, ranked ? i + 1 : 0)).join('') + '</div>';
 }
 
 // "Mature content" gate: off by default (Settings > Content). When off,
@@ -490,9 +464,12 @@ function isAnidbId(id) {
   return id && !String(id).startsWith('al-');
 }
 
+function skeletonCardsHTML(count) {
+  return Array(count).fill('<div class="skeleton skeleton-card"></div>').join('');
+}
+
 function skeletonGridHTML(count) {
-  return '<div class="anime-grid">' +
-    Array(count).fill('<div class="skeleton" style="aspect-ratio:2/3;border-radius:var(--radius-lg)"></div>').join('') + '</div>';
+  return '<div class="anime-grid">' + skeletonCardsHTML(count) + '</div>';
 }
 
 //  Settings 

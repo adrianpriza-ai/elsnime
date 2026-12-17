@@ -1,35 +1,34 @@
-/* search.css — Search bar, section titles, genre chips
-   Play Store-style: a prominent rounded search field on top, a horizontally
-   scrolling row of category chips beneath it, and content sections below. */
+/* search.css — Search bar, section titles, feed tabs, genre chips
+   Dense poster-grid layout: a flat rectangular search field on top,
+   tabbed feeds, and content sections below. */
 
 #search-bar-wrap {
 	max-width: 640px;
-	margin: 8px auto 14px;
+	margin: 0 0 14px;
 	position: relative;
 }
 
-/* Pill-shaped field with the search icon on the left and a clear (×) button
+/* Flat field with the search icon on the left and a clear (×) button
    on the right that appears while the box has text. */
 #search-input {
 	width: 100%;
-	padding: 13px 46px 13px 46px;
+	height: 42px;
+	padding: 0 42px 0 40px;
 	background: var(--surface);
-	border: 1px solid var(--border);
-	border-radius: 999px;
+	border: 1px solid transparent;
+	border-radius: var(--radius-md);
 	color: var(--text-primary);
-	font-size: 16px;
+	font-size: 14px;
 	font-family: sans-serif;
 	outline: 0;
 	transition:
 		border-color var(--transition-fast),
-		background var(--transition-fast),
 		box-shadow var(--transition-fast);
 }
 
 #search-input:focus {
-	background: var(--surface-2);
 	border-color: var(--accent-primary);
-	box-shadow: 0 0 0 3px var(--accent-soft);
+	box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 #search-input::placeholder {
@@ -38,7 +37,7 @@
 
 .search-icon {
 	position: absolute;
-	left: 16px;
+	left: 13px;
 	top: 50%;
 	transform: translateY(-50%);
 	color: var(--text-muted);
@@ -49,8 +48,8 @@
 }
 
 .search-icon svg {
-	width: 20px;
-	height: 20px;
+	width: 18px;
+	height: 18px;
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 2;
@@ -58,7 +57,7 @@
 
 #search-clear {
 	position: absolute;
-	right: 8px;
+	right: 5px;
 	top: 50%;
 	transform: translateY(-50%);
 	width: 32px;
@@ -100,17 +99,52 @@
 }
 
 .section-title {
-	font-size: 15px;
+	font-size: 16px;
 	font-weight: 700;
 	color: var(--text-primary);
-	margin-bottom: 14px;
+	margin-bottom: 12px;
 }
 
 .section-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	margin-bottom: 12px;
+}
+
+/* "Popular / New Episodes / ..." tabs above the Home grid */
+.feed-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 2px;
 	margin-bottom: 14px;
+}
+
+.feed-tab {
+	flex-shrink: 0;
+	padding: 8px 6px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--text-secondary);
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+	transition:
+		background var(--transition-fast),
+		color var(--transition-fast);
+}
+
+.feed-tab:hover {
+	background: var(--bg-hover);
+	color: var(--text-primary);
+}
+
+.feed-tab.active {
+	background: var(--accent-soft);
+	color: var(--text-primary);
 }
 
 .section-head .section-title {
@@ -130,25 +164,24 @@
 /* Browse by genre: a 2-column grid of genre cards (name + anime count) that
    replaces the old sideways chip rail — bigger tap targets, easy to scan. */
 .browse-section {
-	max-width: 720px;
-	margin: 0 auto 20px;
+	margin: 0 0 20px;
 }
 
 .genre-grid {
 	display: grid;
-	grid-template-columns: repeat(2, 1fr);
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 10px;
 }
 
-.genre-card {
+.genre-grid .genre-card {
 	display: flex;
+	min-width: 0;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
 	width: 100%;
-	flex-shrink: 1;
-	padding: 12px 14px;
-	border-radius: 14px;
+	padding: 11px 13px;
+	border-radius: var(--radius-md);
 	text-align: left;
 }
 
@@ -220,8 +253,7 @@
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	max-width: 720px;
-	margin: -6px auto 18px;
+	margin: -4px 0 16px;
 }
 
 #recent-searches[hidden] {
@@ -348,7 +380,7 @@
 .active-filter {
 	width: fit-content;
 	max-width: 100%;
-	margin: -6px auto 16px;
+	margin: 0 0 14px;
 	display: flex;
 	align-items: center;
 	gap: 8px;

@@ -639,7 +639,7 @@ function downloadActionsHTML(d) {
 
 function downloadItemHTML(d) {
   const thumb = d.thumb
-    ? '<div class="dl-thumb"><img src="' + shrinkPosterUrl(d.thumb, true) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></div>'
+    ? '<div class="dl-thumb"><img src="' + dlEsc(shrinkPosterUrl(d.thumb, true)) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></div>'
     : '';
   const stateCls = (d.state === 'done' || d.state === 'exists') ? ' is-done'
     : (d.state === 'error' ? ' is-error' : '');

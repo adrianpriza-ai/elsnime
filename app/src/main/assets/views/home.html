@@ -1,9 +1,14 @@
-<!-- Home: continue watching + trending rows -->
+<!-- Home: continue watching + tabbed discovery grid -->
 <div class="view" id="view-home">
 	<div class="page-title">Elsnime</div>
 	<div id="home-continue-section" class="home-section"></div>
-	<div id="home-trending-section" class="home-section"></div>
-	<div id="home-newepisodes-section" class="home-section"></div>
-	<div id="home-upcoming-section" class="home-section"></div>
-	<div id="home-alltime-section" class="home-section"></div>
+	<div class="home-section">
+		<div class="feed-tabs" id="home-tabs" role="tablist">
+			<button type="button" class="feed-tab active" data-feed="trending" role="tab" aria-selected="true" aria-controls="home-feed-grid" onclick="selectHomeTab('trending')">Popular</button>
+			<button type="button" class="feed-tab" data-feed="newepisodes" role="tab" aria-selected="false" aria-controls="home-feed-grid" onclick="selectHomeTab('newepisodes')">New Episodes</button>
+			<button type="button" class="feed-tab" data-feed="upcoming" role="tab" aria-selected="false" aria-controls="home-feed-grid" onclick="selectHomeTab('upcoming')">Upcoming</button>
+			<button type="button" class="feed-tab" data-feed="alltime" role="tab" aria-selected="false" aria-controls="home-feed-grid" onclick="selectHomeTab('alltime')">All-Time</button>
+		</div>
+		<div id="home-feed-grid" class="anime-grid" role="tabpanel"></div>
+	</div>
 </div>

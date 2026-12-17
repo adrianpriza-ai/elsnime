@@ -1,52 +1,68 @@
-//  Home: continue watching + trending/alltime/upcoming/new-episodes rows
+//  Home: continue watching + tabbed discovery grid
 // Android fetches everything in one /api/home call; dev-mode backends that
-// lack it fall back to individual endpoints.
+// lack it fall back to the individual endpoints.
+
+const HOME_FEEDS = [
+  { key: 'trending', endpoint: '/api/trending' },
+  { key: 'newepisodes', endpoint: '/api/new-episodes' },
+  { key: 'upcoming', endpoint: '/api/upcoming' },
+  { key: 'alltime', endpoint: '/api/alltime' },
+];
+const homeFeeds = {};
+let activeHomeFeed = 'trending';
 
 async function loadHome() {
+  const grid = document.getElementById('home-feed-grid');
+  if (grid && !grid.querySelector('.anime-card')) grid.innerHTML = skeletonCardsHTML(8);
   const data = await api.get('/api/home').catch(() => null);
   if (data && (Array.isArray(data.history) || Array.isArray(data.trending))) {
     await Promise.all([
       loadHomeContinue(Array.isArray(data.history) ? data.history : null),
-      loadHomeRow('home-trending-section', 'Popular This Month', data.trending),
-      loadHomeRow('home-newepisodes-section', 'New Episodes', data.newepisodes),
-      loadHomeRow('home-upcoming-section', 'Up & Coming', data.upcoming),
-      loadHomeRow('home-alltime-section', 'All-Time Popular', data.alltime),
+      ...HOME_FEEDS.map(f => loadHomeFeed(f.key, data[f.key])),
     ]);
   } else {
     await Promise.all([
       loadHomeContinue(),
-      loadHomeRowFallback('home-trending-section', 'Popular This Month', '/api/trending'),
-      loadHomeRowFallback('home-newepisodes-section', 'New Episodes', '/api/new-episodes'),
-      loadHomeRowFallback('home-upcoming-section', 'Up & Coming', '/api/upcoming'),
-      loadHomeRowFallback('home-alltime-section', 'All-Time Popular', '/api/alltime'),
+      ...HOME_FEEDS.map(async f => {
+        const type = S.settings.sub_lang || 'sub';
+        const sep = f.endpoint.includes('?') ? '&' : '?';
+        const items = await api.get(f.endpoint + sep + 'type=' + type).catch(() => null);
+        loadHomeFeed(f.key, items);
+      }),
     ]);
   }
+  renderHomeFeed();
 }
 
 async function loadHomeContinue(existing) {
   return loadContinueWatching(document.getElementById('home-continue-section'), existing);
 }
 
-// Render a horizontal scroll row from pre-loaded data. If data is null or
-// empty the section stays hidden — no wasted DOM.
-async function loadHomeRow(elId, title, items) {
-  const el = document.getElementById(elId);
-  if (!el) return;
-  if (!Array.isArray(items) || !items.length) { el.innerHTML = ''; return; }
-  // Discovery rows never show 18+ — even with Mature content enabled — so a
-  // child opening the app can't stumble onto it here.
-  el.innerHTML = animeRowHTML(filterDiscoveryItems(items), title);
+// Discovery feeds never show 18+ — even with Mature content enabled — so a
+// child opening the app can't stumble onto it here.
+function loadHomeFeed(key, items) {
+  homeFeeds[key] = filterDiscoveryItems(Array.isArray(items) ? items : []);
 }
 
-// Fallback: fetch the section from its own endpoint when /api/home is missing.
-async function loadHomeRowFallback(elId, title, endpoint) {
-  const el = document.getElementById(elId);
-  if (!el) return;
-  const type = S.settings.sub_lang || 'sub';
-  const sep = endpoint.includes('?') ? '&' : '?';
-  const items = await api.get(endpoint + sep + 'type=' + type).catch(() => null);
-  if (!Array.isArray(items) || !items.length) { el.innerHTML = ''; return; }
-  el.innerHTML = animeRowHTML(filterDiscoveryItems(items), title);
+function selectHomeTab(key) {
+  activeHomeFeed = key;
+  document.querySelectorAll('#home-tabs .feed-tab').forEach(tab => {
+    const selected = tab.dataset.feed === key;
+    tab.classList.toggle('active', selected);
+    tab.setAttribute('aria-selected', String(selected));
+  });
+  renderHomeFeed();
+}
+
+function renderHomeFeed() {
+  const grid = document.getElementById('home-feed-grid');
+  if (!grid) return;
+  const items = homeFeeds[activeHomeFeed] || [];
+  // Only the ranked lists (Popular, All-Time) show position badges.
+  const ranked = activeHomeFeed === 'trending' || activeHomeFeed === 'alltime';
+  grid.innerHTML = items.length
+    ? items.map((r, i) => animeCardHTML(r, '', ranked ? i + 1 : 0)).join('')
+    : '<div class="feed-empty">Nothing to show here right now.</div>';
 }
 
 // Renders the Continue Watching row into the given element. Shared by Home and
@@ -273,17 +289,17 @@ function closeResolvePicker() {
   if (episodesPending) stopEpisodeSkeleton();
 }
 
-// Popular feed shown on the Search tab (vertical list, top-to-bottom)
+// Popular feed shown on the Search tab (dense poster grid)
 async function loadTrending() {
   const el = document.getElementById('trending-section');
   if (!el) return;
-  el.innerHTML = '<div class="section-title searching"><span class="searching-dot"></span>Loading…</div>' + skeletonListHTML(8);
+  el.innerHTML = '<div class="section-title searching"><span class="searching-dot"></span>Loading…</div>' + skeletonGridHTML(8);
   const trending = await loadPopular();
   if (!Array.isArray(trending) || !trending.length) {
     el.innerHTML = '';
     return;
   }
-  // Same child-safe rule as the Home rows: the Search tab's default feed is
+  // Same child-safe rule as the Home feeds: the Search tab's default feed is
   // discovery content, so it never shows 18+ either.
-  el.innerHTML = animeListHTML(filterDiscoveryItems(trending), 'Popular This Month');
+  el.innerHTML = animeGridHTML(filterDiscoveryItems(trending), 'Popular This Month', '', true);
 }

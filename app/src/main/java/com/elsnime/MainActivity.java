@@ -790,8 +790,9 @@ public final class MainActivity extends Activity {
         }
 
         private static String cleanField(String value) {
-            return value == null || "null".equals(value) ? "" : value;
+            return value == null || "null".equals(value) ? "" : value.trim();
         }
+        private static final String[] TITLE_FIELDS = {"english", "romaji", "native"};
 
         private static String indexTitle(JSONObject card) {
             String title = cleanField(card.optString("title"));
@@ -799,7 +800,12 @@ public final class MainActivity extends Activity {
             JSONObject al = card.optJSONObject("anilist");
             if (title.isEmpty() && al != null) {
                 JSONObject t = al.optJSONObject("title");
-                if (t != null) title = cleanField(t.optString("english", t.optString("romaji", t.optString("native"))));
+                if (t != null) {
+                    for (String name : TITLE_FIELDS) {
+                        title = cleanField(t.optString(name));
+                        if (!title.isEmpty()) break;
+                    }
+                }
             }
             return title;
         }
