@@ -1,6 +1,5 @@
-/* search.css — Search bar, section titles, feed tabs, genre chips
-   Dense poster-grid layout: a flat rectangular search field on top,
-   tabbed feeds, and content sections below. */
+/* search.css — Search bar, section heads, genre cards, recent searches
+   Flat search field on top, genre grid, and results below. */
 
 #search-bar-wrap {
 	max-width: 640px;
@@ -110,41 +109,6 @@
 	align-items: center;
 	justify-content: space-between;
 	margin-bottom: 12px;
-}
-
-/* "Popular / New Episodes / ..." tabs above the Home grid */
-.feed-tabs {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px 2px;
-	margin-bottom: 14px;
-}
-
-.feed-tab {
-	flex-shrink: 0;
-	padding: 8px 6px;
-	border: 0;
-	border-radius: var(--radius-sm);
-	background: transparent;
-	color: var(--text-secondary);
-	font-size: 12px;
-	font-weight: 600;
-	white-space: nowrap;
-	cursor: pointer;
-	-webkit-tap-highlight-color: transparent;
-	transition:
-		background var(--transition-fast),
-		color var(--transition-fast);
-}
-
-.feed-tab:hover {
-	background: var(--bg-hover);
-	color: var(--text-primary);
-}
-
-.feed-tab.active {
-	background: var(--accent-soft);
-	color: var(--text-primary);
 }
 
 .section-head .section-title {

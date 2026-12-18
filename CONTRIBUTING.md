@@ -22,7 +22,7 @@ Frontend files live in `app/src/main/assets/`.
 - Match the existing dark, minimal design.
 - Preserve keyboard focus, hover states, and accessibility.
 - Keep layouts responsive across screen sizes and orientations.
-- For poster-grid layouts (home page, search results, trending), use the existing `animeGridHTML()` and `skeletonGridHTML()` helpers from `core.js`.
+- For poster grids (search results), use `animeGridHTML()` and `skeletonGridHTML()` from `core.js`. For horizontal poster rails (home sections, search trending), use `skeletonRailHTML()`, `railNavHTML()`, and `attachRailNav()`.
 - When adding new home page sections, update the `/api/home` route in `MainActivity.java` and the corresponding methods in `AniDbScraper.java`.
 - For follow-related UI changes, update both detail.html/detail.js and you.html/core.js/library.css.
 

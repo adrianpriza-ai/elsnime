@@ -1,19 +1,18 @@
-//  Home: continue watching + tabbed discovery grid
+//  Home: continue watching + stacked poster rails
 // Android fetches everything in one /api/home call; dev-mode backends that
 // lack it fall back to the individual endpoints.
 
 const HOME_FEEDS = [
-  { key: 'trending', endpoint: '/api/trending' },
-  { key: 'newepisodes', endpoint: '/api/new-episodes' },
-  { key: 'upcoming', endpoint: '/api/upcoming' },
-  { key: 'alltime', endpoint: '/api/alltime' },
+  { key: 'trending', title: 'Most Popular', endpoint: '/api/trending', ranked: true },
+  { key: 'newepisodes', title: 'New Episodes', endpoint: '/api/new-episodes', ranked: false },
+  { key: 'upcoming', title: 'Upcoming', endpoint: '/api/upcoming', ranked: false },
+  { key: 'alltime', title: 'All-Time Popular', endpoint: '/api/alltime', ranked: true },
 ];
 const homeFeeds = {};
-let activeHomeFeed = 'trending';
 
 async function loadHome() {
-  const grid = document.getElementById('home-feed-grid');
-  if (grid && !grid.querySelector('.anime-card')) grid.innerHTML = skeletonCardsHTML(8);
+  const wrap = document.getElementById('home-sections');
+  if (wrap && !wrap.querySelector('.anime-card')) renderHomeSkeleton();
   const data = await api.get('/api/home').catch(() => null);
   if (data && (Array.isArray(data.history) || Array.isArray(data.trending))) {
     await Promise.all([
@@ -31,7 +30,7 @@ async function loadHome() {
       }),
     ]);
   }
-  renderHomeFeed();
+  renderHomeFeeds();
 }
 
 async function loadHomeContinue(existing) {
@@ -44,25 +43,30 @@ function loadHomeFeed(key, items) {
   homeFeeds[key] = filterDiscoveryItems(Array.isArray(items) ? items : []);
 }
 
-function selectHomeTab(key) {
-  activeHomeFeed = key;
-  document.querySelectorAll('#home-tabs .feed-tab').forEach(tab => {
-    const selected = tab.dataset.feed === key;
-    tab.classList.toggle('active', selected);
-    tab.setAttribute('aria-selected', String(selected));
-  });
-  renderHomeFeed();
+function renderHomeSkeleton() {
+  const wrap = document.getElementById('home-sections');
+  if (!wrap) return;
+  wrap.innerHTML = HOME_FEEDS.map(f =>
+    `<section class="home-section">
+      <div class="section-head"><div class="section-title">${f.title}</div></div>
+      <div class="anime-rail">${skeletonCardsHTML(4)}</div>
+    </section>`).join('');
 }
 
-function renderHomeFeed() {
-  const grid = document.getElementById('home-feed-grid');
-  if (!grid) return;
-  const items = homeFeeds[activeHomeFeed] || [];
-  // Only the ranked lists (Popular, All-Time) show position badges.
-  const ranked = activeHomeFeed === 'trending' || activeHomeFeed === 'alltime';
-  grid.innerHTML = items.length
-    ? items.map((r, i) => animeCardHTML(r, '', ranked ? i + 1 : 0)).join('')
-    : '<div class="feed-empty">Nothing to show here right now.</div>';
+function renderHomeFeeds() {
+  const wrap = document.getElementById('home-sections');
+  if (!wrap) return;
+  wrap.innerHTML = HOME_FEEDS.map(f => {
+    const items = homeFeeds[f.key] || [];
+    const body = items.length
+      ? items.map((r, i) => animeCardHTML(r, '', f.ranked ? i + 1 : 0)).join('')
+      : '<div class="feed-empty">Nothing to show here right now.</div>';
+    return `<section class="home-section">
+      <div class="section-head"><div class="section-title">${f.title}</div>${railNavHTML()}</div>
+      <div class="anime-rail">${body}</div>
+    </section>`;
+  }).join('');
+  wrap.querySelectorAll('.anime-rail').forEach(attachRailNav);
 }
 
 // Renders the Continue Watching row into the given element. Shared by Home and
@@ -289,11 +293,11 @@ function closeResolvePicker() {
   if (episodesPending) stopEpisodeSkeleton();
 }
 
-// Popular feed shown on the Search tab (dense poster grid)
+// Popular feed shown on the Search tab (poster rail, like the Home sections)
 async function loadTrending() {
   const el = document.getElementById('trending-section');
   if (!el) return;
-  el.innerHTML = '<div class="section-title searching"><span class="searching-dot"></span>Loading…</div>' + skeletonGridHTML(8);
+  el.innerHTML = '<div class="section-head"><div class="section-title searching"><span class="searching-dot"></span>Loading…</div></div>' + skeletonRailHTML(4);
   const trending = await loadPopular();
   if (!Array.isArray(trending) || !trending.length) {
     el.innerHTML = '';
@@ -301,5 +305,15 @@ async function loadTrending() {
   }
   // Same child-safe rule as the Home feeds: the Search tab's default feed is
   // discovery content, so it never shows 18+ either.
-  el.innerHTML = animeGridHTML(filterDiscoveryItems(trending), 'Popular This Month', '', true);
+  const items = filterDiscoveryItems(trending);
+  if (!items.length) {
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = '<div class="section-head"><div class="section-title">Most Popular</div>' + railNavHTML() + '</div>' +
+    '<div class="anime-rail">' +
+    items.map((r, i) => animeCardHTML(r, '', i + 1)).join('') +
+    '</div>';
+  const rail = el.querySelector('.anime-rail');
+  if (rail) attachRailNav(rail);
 }

@@ -23,6 +23,13 @@
 		grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
 		gap: 20px 16px;
 	}
+	.anime-rail {
+		gap: 16px;
+	}
+	.anime-rail .anime-card,
+	.anime-rail .skeleton-card {
+		width: calc((100% - 32px) / 3);
+	}
 	.badge-row {
 		justify-content: flex-start;
 	}
@@ -31,6 +38,10 @@
 @media (min-width: 1024px) {
 	.view {
 		padding: 32px 48px 40px;
+	}
+	.anime-rail .anime-card,
+	.anime-rail .skeleton-card {
+		width: calc((100% - 48px) / 4);
 	}
 }
 

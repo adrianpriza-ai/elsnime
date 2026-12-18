@@ -399,7 +399,9 @@ function animeCardHTML(r, highlight, rank) {
   const al = r.anilist || {};
   const img = escapeHTML(lowPosterUrl(r.anilist, r.thumbnail));
   const title = al.title?.english || al.title?.romaji || r.title || 'Unknown';
+  const metaLeft = al.episodes ? `${al.episodes} eps` : (al.format || '');
   const score = al.averageScore ? `${al.averageScore/10}/10` : '';
+  const meta = [metaLeft, score].filter(Boolean).map(escapeHTML);
   // encodeURIComponent intentionally leaves apostrophes untouched; escape
   // them because this value is passed through a single-quoted onclick arg.
   const cardId = 'catalog-' + (++catalogCardId);
@@ -407,25 +409,25 @@ function animeCardHTML(r, highlight, rank) {
   // Cards with a playable AniDB id open directly; everything else is resolved
   // by title+format through openByTitle, which keeps the full anilist context.
   const action = r.id ? `openCatalogCard('${cardId}')` : `openByTitle('${cardId}')`;
-  const badge = rank ? `<span class="card-rank">${rank}</span>` : '';
+  const badge = rank ? `<span class="card-rank">#${rank}</span>` : '';
   return `<div class="anime-card" onclick="${action}">
     <div class="card-poster-wrap">
       <img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="this.style.visibility='hidden'">
       ${badge}
     </div>
     <div class="card-info">
+      ${meta.length ? `<div class="card-meta">${meta.join(' · ')}</div>` : ''}
       <div class="card-title">${highlightTitle(title, highlight)}</div>
-      ${score ? `<div class="card-score">${score}</div>` : ''}
     </div>
   </div>`;
 }
 
-function animeGridHTML(items, title, highlight, ranked) {
+function animeGridHTML(items, title, highlight) {
   const visible = filterAdultItems(items);
   if (!visible.length) return '';
   const head = title ? `<div class="section-head"><div class="section-title">${title}</div></div>` : '';
   return head + '<div class="anime-grid">' +
-    visible.map((r, i) => animeCardHTML(r, highlight, ranked ? i + 1 : 0)).join('') + '</div>';
+    visible.map(r => animeCardHTML(r, highlight, 0)).join('') + '</div>';
 }
 
 // "Mature content" gate: off by default (Settings > Content). When off,
@@ -470,6 +472,39 @@ function skeletonCardsHTML(count) {
 
 function skeletonGridHTML(count) {
   return '<div class="anime-grid">' + skeletonCardsHTML(count) + '</div>';
+}
+
+function skeletonRailHTML(count) {
+  return '<div class="anime-rail">' + skeletonCardsHTML(count) + '</div>';
+}
+
+function railNavHTML() {
+  return '<div class="rail-nav">' +
+    '<button type="button" class="rail-btn" aria-label="Scroll left" disabled onclick="scrollRail(this,-1)">' +
+    '<svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg></button>' +
+    '<button type="button" class="rail-btn" aria-label="Scroll right" onclick="scrollRail(this,1)">' +
+    '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></button>' +
+    '</div>';
+}
+
+// Horizontal poster rails (comix-style): arrows scroll one page at a time and
+// turn off at each end.
+function scrollRail(btn, dir) {
+  const rail = btn.closest('.home-section, #trending-section')?.querySelector('.anime-rail');
+  if (rail) rail.scrollBy({ left: dir * rail.clientWidth * 0.8, behavior: 'smooth' });
+}
+
+function attachRailNav(rail) {
+  if (!rail) return;
+  const nav = rail.closest('.home-section, #trending-section')?.querySelector('.rail-nav');
+  if (!nav) return;
+  const update = () => {
+    const btns = nav.querySelectorAll('.rail-btn');
+    if (btns[0]) btns[0].disabled = rail.scrollLeft <= 4;
+    if (btns[1]) btns[1].disabled = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 4;
+  };
+  rail.addEventListener('scroll', update, { passive: true });
+  update();
 }
 
 //  Settings 
