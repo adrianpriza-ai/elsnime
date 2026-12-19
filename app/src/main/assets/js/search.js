@@ -826,7 +826,9 @@ function syncCustomFilterMenu(select) {
   if (!button) return;
   const option = select.options[select.selectedIndex];
   button.querySelector('.fdrop-value').textContent = option ? option.textContent : '';
-  wrap.querySelectorAll('.fdrop-select-pop [role="option"]').forEach(item => {
+  wrap.querySelectorAll('.fdrop-select-pop [role="option"]').forEach((item, index) => {
+    const sourceOption = select.options[index];
+    if (sourceOption) item.disabled = sourceOption.disabled;
     const active = item.dataset.value === select.value;
     item.classList.toggle('is-active', active);
     item.setAttribute('aria-selected', String(active));
@@ -898,6 +900,7 @@ function syncRatingOptions() {
   if (allOpt) allOpt.disabled = !adult;
   if (!adult && searchFilters.rating === 'all') searchFilters.rating = 'safe';
   sel.value = searchFilters.rating;
+  syncCustomFilterMenu(sel);
 }
 
 function pruneAdultTagSelections() {
