@@ -6,10 +6,13 @@ document.addEventListener('keydown', e => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
     if (e.key === 'Escape') {
-      // Escape clears the search box first (back to trending), then blurs.
-      if (document.activeElement === searchInput && searchInput.value.trim()) {
-        clearQueryFilter();
+      // Escape closes suggestions first, then clears/blurs the search box.
+      const resultsView = document.getElementById('search-results-view');
+      const resultsOpen = !!(resultsView && !resultsView.hidden);
+      if (document.activeElement === searchInput && (searchInput.value.trim() || resultsOpen)) {
+        clearAllFilters();
       } else {
+        closeSearchPop();
         document.activeElement.blur();
       }
     }
@@ -108,9 +111,12 @@ window.handleAppBack = function() {
     }
     return false;
   }
-  if (activeId === 'search' && (searchInput.value.trim() || activeGenreChip())) {
-    searchInput.value = '';
-    clearGenreFilter();
+  if (activeId === 'search' && isSearchPopOpen()) {
+    closeSearchPop();
+    return true;
+  }
+  if (activeId === 'search' && (searchInput.value.trim() || activeGenreChip() || !document.getElementById('search-results-view').hidden)) {
+    clearAllFilters();
     return true;
   }
   return false;
@@ -168,9 +174,9 @@ async function refreshCurrentView() {
   // Drop only the cache entries this view actually uses — the whole cache is
   // never wiped, so other views stay warm and API rate limits aren't hammered.
   let cachePrefixes = '';
-  if (id === 'home') cachePrefixes = 'trending';
+  if (id === 'home') cachePrefixes = 'trending,alltime,upcoming,newepisodes';
   else if (id === 'search') {
-    cachePrefixes = searchInput.value.trim() ? 'anidb-search|,anidb-resolve|' : 'trending,tags,tag|';
+    cachePrefixes = (searchInput.value.trim() || activeGenreChip()) ? 'anidb-search|,anidb-resolve|' : 'trending,alltime,tags2,anidb-search|,browse|';
   }
   else if (id === 'library') {
     cachePrefixes = '';
@@ -180,8 +186,9 @@ async function refreshCurrentView() {
     if (id === 'home') await loadHome();
     else    if (id === 'search') {
       const chip = activeGenreChip();
-      if (searchInput.value.trim()) await doSearch(searchInput.value.trim());
-      else if (chip) await doSearch('', chip.dataset.genre);
+      const searchOpts = { keepFilters: true, force: true };
+      if (searchInput.value.trim()) await doSearch(searchInput.value.trim(), '', searchOpts);
+      else if (chip) await doSearch('', chip.dataset.genre, searchOpts);
       else { await loadTrending(); loadTags(true); }
     }
     else if (id === 'library') {

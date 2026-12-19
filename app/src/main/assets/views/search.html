@@ -1,44 +1,186 @@
-<!-- Search: search + popular -->
+<!-- Search: comix-style instant search popup + results/browse -->
 <div class="view active" id="view-search">
-	<div id="search-bar-wrap">
-		<span class="search-icon">
-			<svg viewBox="0 0 24 24">
-				<circle cx="11" cy="11" r="8"></circle>
-				<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-			</svg>
-		</span>
-		<input
-			id="search-input"
-			type="text"
-			placeholder="Search anime..."
-			autocomplete="off"
-		/>
+	<div id="search-top" class="search-top">
+		<div id="search-shell" class="search-shell">
+			<div id="search-bar-wrap" class="search-bar">
+				<span class="search-icon">
+					<svg viewBox="0 0 24 24">
+						<circle cx="11" cy="11" r="8"></circle>
+						<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+					</svg>
+				</span>
+				<input
+					id="search-input"
+					type="text"
+					placeholder="Search anime..."
+					aria-label="Search anime"
+					autocomplete="off"
+					spellcheck="false"
+					enterkeyhint="search"
+				/>
+				<button
+					id="search-browse"
+					type="button"
+					class="search-browse-btn"
+					title="Browse popular anime and genres"
+					onclick="resetSearchToTrending()"
+				>
+					Browse
+				</button>
+				<button
+					id="search-clear"
+					type="button"
+					aria-label="Clear search"
+					title="Clear"
+					onclick="clearSearchInput()"
+				>
+					<svg viewBox="0 0 24 24">
+						<line x1="18" y1="6" x2="6" y2="18"></line>
+						<line x1="6" y1="6" x2="18" y2="18"></line>
+					</svg>
+				</button>
+			</div>
+			<!-- Instant suggestions / recent searches, comix-style -->
+			<div id="search-pop" class="search-pop" hidden></div>
+		</div>
 		<button
-			id="search-clear"
 			type="button"
-			aria-label="Clear search"
-			title="Clear"
-			onclick="clearQueryFilter()"
+			id="search-adv-toggle"
+			class="filter-adv-toggle"
+			aria-expanded="false"
+			aria-controls="search-filters"
+			onclick="toggleSearchFilters()"
+			hidden
 		>
-			<svg viewBox="0 0 24 24">
-				<line x1="18" y1="6" x2="6" y2="18"></line>
-				<line x1="6" y1="6" x2="18" y2="18"></line>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<line x1="4" y1="6" x2="20" y2="6"></line>
+				<line x1="7" y1="12" x2="17" y2="12"></line>
+				<line x1="10" y1="18" x2="14" y2="18"></line>
 			</svg>
+			<span>Advanced Filters</span>
 		</button>
 	</div>
-	<!-- Recent searches: persisted locally, re-tap to re-run a query -->
-	<div id="recent-searches" hidden></div>
-	<!-- Browse by genre: 2-column grid of genre cards (name + anime count),
-	     sorted by popularity. "Show all" expands demographics + themes. -->
-	<div id="browse-section" class="browse-section" hidden>
-		<div class="section-head">
-			<div class="section-title">Browse by genre</div>
-			<button type="button" class="see-all" id="browse-toggle" onclick="toggleGenreBrowse()">Show all</button>
+
+	<!-- Default browse view: genre cards + popular rail -->
+	<div id="search-browse-view">
+		<div id="browse-section" class="browse-section" hidden>
+			<div class="section-head">
+				<div class="section-title">Browse by genre</div>
+				<button type="button" class="see-all" id="browse-toggle" onclick="toggleGenreBrowse()">Show all</button>
+			</div>
+			<div class="genre-grid" id="genre-grid" aria-label="Anime genres"></div>
 		</div>
-		<div class="genre-grid" id="genre-grid" aria-label="Anime genres"></div>
+		<div id="trending-section"></div>
 	</div>
-	<!-- Active genre filter tag: visible while a genre card is selected -->
-	<div id="active-filter" class="active-filter" hidden></div>
-	<div id="trending-section"></div>
-	<div id="search-results"></div>
+
+	<!-- Search results view: advanced filters, count + view toggle, list/grid -->
+	<div id="search-results-view" class="search-results-view" hidden>
+		<div id="search-filters" class="search-filters" hidden>
+			<div class="filter-grid">
+				<div class="fdrop">
+					<label class="fdrop-label" for="sf-sort">Sort by</label>
+					<select id="sf-sort" class="fdrop-select" onchange="onSearchFilterChange(event)">
+						<option value="match">Best match</option>
+						<option value="score">Highest rated</option>
+						<option value="newest">Newest year</option>
+						<option value="oldest">Oldest year</option>
+						<option value="title">Title (A–Z)</option>
+						<option value="episodes">Most episodes</option>
+					</select>
+				</div>
+				<div class="fdrop">
+					<label class="fdrop-label" for="sf-format">Format</label>
+					<select id="sf-format" class="fdrop-select" onchange="onSearchFilterChange(event)">
+						<option value="any">Any</option>
+						<option value="TV">TV</option>
+						<option value="MOVIE">Movie</option>
+						<option value="OVA">OVA</option>
+						<option value="ONA">ONA</option>
+						<option value="SPECIAL">Special</option>
+					</select>
+				</div>
+				<div class="fdrop">
+					<label class="fdrop-label" for="sf-genre">Genres</label>
+					<select id="sf-genre" class="fdrop-select" onchange="onSearchFilterChange(event)">
+						<option value="any">Any</option>
+					</select>
+				</div>
+				<div class="fdrop">
+					<label class="fdrop-label" for="sf-status">Release status</label>
+					<select id="sf-status" class="fdrop-select" onchange="onSearchFilterChange(event)">
+						<option value="any">Any</option>
+						<option value="releasing">Releasing</option>
+						<option value="finished">Finished</option>
+						<option value="upcoming">Upcoming</option>
+						<option value="hiatus">Hiatus</option>
+						<option value="cancelled">Cancelled</option>
+					</select>
+				</div>
+				<div class="fdrop">
+					<label class="fdrop-label" for="sf-min-ep">Episodes</label>
+					<div class="fdrop-range">
+						<input id="sf-min-ep" class="fdrop-num" placeholder="Min" type="number" min="0" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+						<span class="fdrop-range-sep" aria-hidden="true">–</span>
+						<input id="sf-max-ep" class="fdrop-num" placeholder="Max" type="number" min="0" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+					</div>
+				</div>
+				<div class="fdrop">
+					<label class="fdrop-label" for="sf-year-from">Release year</label>
+					<div class="fdrop-range">
+						<input id="sf-year-from" class="fdrop-num" placeholder="From" type="number" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+						<span class="fdrop-range-sep" aria-hidden="true">–</span>
+						<input id="sf-year-to" class="fdrop-num" placeholder="To" type="number" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+					</div>
+				</div>
+				<div class="filter-actions">
+					<button type="button" class="filter-action" onclick="resetSearchFilters()">Reset filters</button>
+				</div>
+			</div>
+		</div>
+
+		<div id="active-filter" class="active-filter" hidden></div>
+		<div id="search-results-note" class="search-note" hidden></div>
+
+		<div class="list-toolbar">
+			<div id="results-count" class="list-count">0 items</div>
+			<div class="view-toggle" role="group" aria-label="View mode">
+				<button
+					type="button"
+					id="search-view-list"
+					class="view-toggle-btn is-active"
+					aria-label="List view"
+					aria-pressed="true"
+					title="List view"
+					onclick="setSearchViewMode('list')"
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<line x1="8" y1="6" x2="21" y2="6"></line>
+						<line x1="8" y1="12" x2="21" y2="12"></line>
+						<line x1="8" y1="18" x2="21" y2="18"></line>
+						<line x1="3" y1="6" x2="3.01" y2="6"></line>
+						<line x1="3" y1="12" x2="3.01" y2="12"></line>
+						<line x1="3" y1="18" x2="3.01" y2="18"></line>
+					</svg>
+				</button>
+				<button
+					type="button"
+					id="search-view-grid"
+					class="view-toggle-btn"
+					aria-label="Grid view"
+					aria-pressed="false"
+					title="Grid view"
+					onclick="setSearchViewMode('grid')"
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<rect x="3" y="3" width="7" height="7"></rect>
+						<rect x="14" y="3" width="7" height="7"></rect>
+						<rect x="3" y="14" width="7" height="7"></rect>
+						<rect x="14" y="14" width="7" height="7"></rect>
+					</svg>
+				</button>
+			</div>
+		</div>
+
+		<div id="search-results"></div>
+	</div>
 </div>

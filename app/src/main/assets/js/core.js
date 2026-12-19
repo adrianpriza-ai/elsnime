@@ -138,6 +138,7 @@ function showView(name) {
   if (name === 'library') renderLibrarySection(librarySection);
   if (name === 'home') loadHome();
   if (name === 'search') {
+    if (window.__syncSearchContent) window.__syncSearchContent();
     renderRecentSearches();
     if (!document.getElementById('search-input').value.trim() && !activeGenreChip()) loadTrending();
   }
