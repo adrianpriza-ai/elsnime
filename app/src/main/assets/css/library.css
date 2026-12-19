@@ -61,18 +61,14 @@
 
 /*  Series-grouped downloads  */
 .dl-series {
-	background: var(--surface);
-	border: 1px solid var(--border);
-	border-radius: var(--radius-lg);
-	margin-bottom: 12px;
-	overflow: hidden;
+	border-bottom: 1px solid var(--border);
 }
 
 .dl-series-head {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	padding: 12px;
+	padding: 12px 4px;
 	cursor: pointer;
 	transition: background var(--transition-fast);
 }
@@ -109,6 +105,9 @@
 	font-weight: 500;
 	color: var(--text-muted);
 	margin-top: 2px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .dl-series-actions {
@@ -154,6 +153,7 @@
 .dl-series-eps {
 	display: none;
 	border-top: 1px solid var(--border);
+	margin-left: 56px;
 }
 
 .dl-series.open .dl-series-eps {
@@ -162,6 +162,10 @@
 
 .dl-series.open .dl-series-head {
 	background: var(--bg-hover);
+}
+
+.dl-series.open .dl-series-eps {
+	border-top: 0;
 }
 
 .dl-series-eps .dl-item {

@@ -51,7 +51,21 @@
 	gap: 10px;
 	margin-top: 16px;
 	align-items: center;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
+	max-width: 100%;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	-webkit-overflow-scrolling: touch;
+	scrollbar-width: none;
+}
+
+#player-actions::-webkit-scrollbar {
+	display: none;
+}
+
+#player-actions .action-btn {
+	flex: 0 0 auto;
+	white-space: nowrap;
 }
 
 .action-btn {

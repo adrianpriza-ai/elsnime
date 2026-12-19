@@ -772,6 +772,67 @@ function closeAllFilterPopovers() {
   });
 }
 
+function buildCustomFilterMenus() {
+  document.querySelectorAll('#search-filters .fdrop-select').forEach(select => {
+    if (select.dataset.customMenu === 'true') return;
+    select.dataset.customMenu = 'true';
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'fdrop-btn fdrop-select-btn';
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-label', select.labels && select.labels[0] ? select.labels[0].textContent : 'Filter');
+    button.innerHTML = '<span class="fdrop-value"></span><svg class="fdrop-caret" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+    const pop = document.createElement('div');
+    pop.className = 'fdrop-pop fdrop-select-pop';
+    pop.hidden = true;
+    pop.setAttribute('role', 'listbox');
+    select.querySelectorAll('option').forEach(option => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'fdrop-item';
+      item.textContent = option.textContent;
+      item.disabled = option.disabled;
+      item.dataset.value = option.value;
+      item.setAttribute('role', 'option');
+      item.addEventListener('click', () => {
+        select.value = option.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        closeAllFilterPopovers();
+      });
+      pop.appendChild(item);
+    });
+    button.addEventListener('click', () => {
+      const wrap = select.closest('.fdrop');
+      const wasOpen = wrap.classList.contains('is-open');
+      closeAllFilterPopovers();
+      if (wasOpen) return;
+      wrap.classList.add('is-open');
+      pop.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+    });
+    select.insertAdjacentElement('afterend', button);
+    button.insertAdjacentElement('afterend', pop);
+    select.addEventListener('change', () => syncCustomFilterMenu(select));
+    syncCustomFilterMenu(select);
+  });
+}
+
+function syncCustomFilterMenu(select) {
+  const wrap = select.closest('.fdrop');
+  const button = wrap && wrap.querySelector('.fdrop-select-btn');
+  if (!button) return;
+  const option = select.options[select.selectedIndex];
+  button.querySelector('.fdrop-value').textContent = option ? option.textContent : '';
+  wrap.querySelectorAll('.fdrop-select-pop [role="option"]').forEach(item => {
+    const active = item.dataset.value === select.value;
+    item.classList.toggle('is-active', active);
+    item.setAttribute('aria-selected', String(active));
+  });
+}
+
 function toggleFilterPopover(kind) {
   const pop = document.getElementById('sf-' + kind + '-pop');
   if (!pop) return;
@@ -888,6 +949,7 @@ function syncSearchFilterControls() {
   set('sf-year-from', searchFilters.yearFrom);
   set('sf-year-to', searchFilters.yearTo);
   set('sf-season', searchFilters.season);
+  document.querySelectorAll('#search-filters .fdrop-select').forEach(syncCustomFilterMenu);
   ['genres', 'demographics', 'themes'].forEach(kind => updateMultiFilterButton(kind));
   const panel = document.getElementById('search-filters');
   if (panel) panel.hidden = !searchFiltersOpen;
@@ -1140,9 +1202,11 @@ function renderSearchPager() {
     return;
   }
   const cur = Math.min(last, Math.max(1, searchFilters.page));
-  let start = Math.max(1, cur - 3);
-  let end = Math.min(last, start + 6);
-  start = Math.max(1, end - 6);
+  const pageWindow = window.matchMedia('(max-width: 420px)').matches ? 3 : 7;
+  const before = Math.floor(pageWindow / 2);
+  let start = Math.max(1, cur - before);
+  let end = Math.min(last, start + pageWindow - 1);
+  start = Math.max(1, end - pageWindow + 1);
   let html = `<button type="button" class="npager__btn" onclick="goToSearchPage(${cur - 1})" aria-label="Previous page"${cur <= 1 ? ' disabled' : ''}>‹</button>`;
   for (let p = start; p <= end; p++) {
     html += `<button type="button" class="npager__num${p === cur ? ' is-active' : ''}" onclick="goToSearchPage(${p})"${p === cur ? ' aria-current="page"' : ''}>${p}</button>`;
@@ -1325,6 +1389,7 @@ window.__closeSearchFilterPopover = function closeSearchFilterPopover() {
 window.__initSearch = function initSearch() {
   searchInput = document.getElementById('search-input');
   if (!searchInput) return;
+  buildCustomFilterMenus();
   try {
     if (window.localStorage.getItem('elsnime_search_filters_open') === '0') searchFiltersOpen = false;
   } catch (_) {}

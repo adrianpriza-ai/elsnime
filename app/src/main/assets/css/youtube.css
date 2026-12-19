@@ -529,7 +529,7 @@
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	margin: 0 0 20px;
 }
 
@@ -577,7 +577,7 @@
 }
 
 .yt-actions-spacer {
-	flex: 1;
+	flex: 1 0 8px;
 }
 
 #player-error {

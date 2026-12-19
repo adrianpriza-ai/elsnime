@@ -1,5 +1,44 @@
 /* cards.css — Poster cards, poster rails, static skeletons, continue-watching row */
 
+.section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-width: 0;
+	margin-bottom: 12px;
+}
+
+.section-title {
+	min-width: 0;
+	margin: 0;
+	color: var(--text-primary);
+	font-size: 18px;
+	font-weight: 700;
+	line-height: 1.3;
+}
+
+.see-all {
+	flex-shrink: 0;
+	padding: 6px 10px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--surface);
+	color: var(--text-secondary);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.see-all:hover,
+.see-all:active {
+	background: var(--surface-2);
+	color: var(--text-primary);
+}
+
 .anime-grid {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));

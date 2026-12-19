@@ -9,27 +9,33 @@ const HOME_FEEDS = [
   { key: 'alltime', title: 'All-Time Popular', endpoint: '/api/alltime', ranked: true },
 ];
 const homeFeeds = {};
+let homeLoadSeq = 0;
 
 async function loadHome() {
+  const seq = ++homeLoadSeq;
   const wrap = document.getElementById('home-sections');
   if (wrap && !wrap.querySelector('.anime-card')) renderHomeSkeleton();
   const data = await api.get('/api/home').catch(() => null);
+  if (seq !== homeLoadSeq) return;
   if (data && (Array.isArray(data.history) || Array.isArray(data.trending))) {
     await Promise.all([
       loadHomeContinue(Array.isArray(data.history) ? data.history : null),
       ...HOME_FEEDS.map(f => loadHomeFeed(f.key, data[f.key])),
     ]);
   } else {
-    await Promise.all([
-      loadHomeContinue(),
-      ...HOME_FEEDS.map(async f => {
-        const type = S.settings.sub_lang || 'sub';
+    const type = S.settings.sub_lang || 'sub';
+    const [items, history] = await Promise.all([
+      Promise.all(HOME_FEEDS.map(async f => {
         const sep = f.endpoint.includes('?') ? '&' : '?';
-        const items = await api.get(f.endpoint + sep + 'type=' + type).catch(() => null);
-        loadHomeFeed(f.key, items);
-      }),
+        return api.get(f.endpoint + sep + 'type=' + type).catch(() => null);
+      })),
+      api.get('/api/history').catch(() => []),
     ]);
+    if (seq !== homeLoadSeq) return;
+    await loadHomeContinue(Array.isArray(history) ? history : []);
+    HOME_FEEDS.forEach((feed, index) => loadHomeFeed(feed.key, items[index]));
   }
+  if (seq !== homeLoadSeq) return;
   renderHomeFeeds();
 }
 
@@ -81,7 +87,7 @@ async function loadContinueWatching(el, existing) {
   if (!groups.length) { el.innerHTML = ''; return; }
   el.innerHTML = '<div class="section-head"><div class="section-title">Continue Watching</div>' +
     // Always shown: it is the only in-UI route to the full History page.
-    '<button class="see-all" onclick="openLibrarySection(\'history\')">See more</button></div>' +
+    '<button class="see-all" onclick="openLibrarySection(\'history\')">Watch history</button></div>' +
     '<div class="continue-row">' +
     groups.slice(0, 10).map(g => {
       const h = g.latest;

@@ -491,6 +491,21 @@
 		box-shadow var(--transition-fast);
 }
 
+/* Keep the native select as the filter's value store, but never open its
+   Android picker. The adjacent button and list are the visible control. */
+.fdrop-select[data-custom-menu="true"] {
+	display: none;
+}
+
+.fdrop-select-btn {
+	font-family: sans-serif;
+}
+
+.fdrop-select-pop {
+	max-height: 280px;
+	overflow-y: auto;
+}
+
 .fdrop-select:focus,
 .fdrop-num:focus,
 .fdrop.is-open .fdrop-btn {
@@ -974,7 +989,7 @@
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	gap: 6px;
 	margin: 22px 0 8px;
 }
@@ -1140,6 +1155,16 @@
 		max-height: 60vh;
 		overflow-y: auto;
 		box-shadow: 0 24px 56px -18px rgba(0, 0, 0, 0.6);
+	}
+	.fdrop-select-pop {
+		position: absolute;
+		top: calc(100% + 6px);
+		left: 0;
+		right: 0;
+		z-index: 75;
+		transform: none;
+		max-height: min(45vh, 280px);
+		box-shadow: var(--shadow);
 	}
 	.fdrop-list {
 		max-height: 38vh;
