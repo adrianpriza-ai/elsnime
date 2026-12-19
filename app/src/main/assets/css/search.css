@@ -1,11 +1,11 @@
-/* search.css — Comix-style search bar, suggestion popup, filters, list rows
-   and browse genre grid. */
+/* search.css — Comix-style search bar, suggestion popup, full filter grid,
+   list rows, grid results and paging. */
 
 .search-top {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	margin: 0 0 18px;
+	margin: 0 0 14px;
 }
 
 .search-shell {
@@ -13,10 +13,6 @@
 	flex: 1;
 	min-width: 0;
 	max-width: 760px;
-}
-
-.search-top.is-results .search-shell {
-	max-width: none;
 }
 
 /* Flat field with the search icon on the left, Browse / clear controls right. */
@@ -147,7 +143,7 @@
 	stroke-linecap: round;
 }
 
-/* Advanced filters trigger (results view only) */
+/* Advanced filters trigger */
 .filter-adv-toggle {
 	flex-shrink: 0;
 	display: inline-flex;
@@ -170,10 +166,6 @@
 		background var(--transition-fast),
 		color var(--transition-fast),
 		border-color var(--transition-fast);
-}
-
-.filter-adv-toggle[hidden] {
-	display: none;
 }
 
 .filter-adv-toggle:hover,
@@ -446,14 +438,10 @@
 	color: var(--text-muted);
 }
 
-/*  Advanced filter panel  */
+/*  Full filter grid  */
 
 .search-filters {
 	margin: 0 0 16px;
-	padding: 16px;
-	background: var(--surface);
-	border: 1px solid var(--border);
-	border-radius: var(--radius-md);
 }
 
 .search-filters[hidden] {
@@ -462,18 +450,19 @@
 
 .filter-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-	gap: 14px;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 12px 10px;
 	align-items: end;
 }
 
 .fdrop {
+	position: relative;
 	min-width: 0;
 }
 
 .fdrop-label {
 	display: block;
-	margin-bottom: 6px;
+	margin-bottom: 5px;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: 10px;
 	font-weight: 700;
@@ -483,10 +472,118 @@
 }
 
 .fdrop-select,
+.fdrop-btn,
 .fdrop-num {
 	width: 100%;
 	min-width: 0;
-	height: 38px;
+	height: 40px;
+	padding: 0 11px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	color: var(--text-primary);
+	font-size: 13px;
+	font-family: sans-serif;
+	outline: 0;
+	transition:
+		background var(--transition-fast),
+		border-color var(--transition-fast),
+		box-shadow var(--transition-fast);
+}
+
+.fdrop-select:focus,
+.fdrop-num:focus,
+.fdrop.is-open .fdrop-btn {
+	border-color: var(--accent-primary);
+	box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.fdrop-btn {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	text-align: left;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.fdrop-btn:hover {
+	background: var(--surface-2);
+}
+
+.fdrop.is-filtered .fdrop-btn {
+	border-color: var(--accent-primary);
+	color: var(--accent-primary);
+}
+
+.fdrop-value {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.fdrop-badge {
+	flex-shrink: 0;
+	min-width: 18px;
+	padding: 1px 5px;
+	border-radius: 999px;
+	background: var(--accent-soft);
+	color: var(--accent-primary);
+	font-size: 10px;
+	font-weight: 700;
+	text-align: center;
+}
+
+.fdrop-badge[hidden] {
+	display: none;
+}
+
+.fdrop-caret {
+	flex-shrink: 0;
+	width: 12px;
+	height: 12px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2.25;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	color: var(--text-muted);
+	transition: transform 0.16s ease;
+}
+
+.fdrop.is-open .fdrop-caret {
+	transform: rotate(180deg);
+	color: var(--accent-primary);
+}
+
+.fdrop-pop {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 0;
+	right: 0;
+	z-index: 70;
+	padding: 6px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	box-shadow: var(--shadow);
+}
+
+.fdrop-pop[hidden] {
+	display: none;
+}
+
+.fdrop-search {
+	padding: 2px 2px 6px;
+	border-bottom: 1px solid var(--border);
+}
+
+.fdrop-search input {
+	width: 100%;
+	height: 34px;
 	padding: 0 10px;
 	background: var(--surface-2);
 	border: 1px solid var(--border);
@@ -497,42 +594,152 @@
 	outline: 0;
 }
 
-.fdrop-select:focus,
-.fdrop-num:focus {
+.fdrop-search input:focus {
 	border-color: var(--accent-primary);
-	box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.fdrop-list {
+	max-height: 240px;
+	margin-top: 4px;
+	overflow-y: auto;
+}
+
+.fdrop-item {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	width: 100%;
+	padding: 8px 9px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-secondary);
+	font-size: 13px;
+	font-family: sans-serif;
+	text-align: left;
+	cursor: pointer;
+}
+
+.fdrop-item[hidden] {
+	display: none;
+}
+
+.fdrop-item:hover {
+	background: var(--bg-hover);
+	color: var(--text-primary);
+}
+
+.fdrop-item.is-active {
+	color: var(--text-primary);
+}
+
+.fdrop-item.is-disabled,
+.fdrop-item:disabled {
+	cursor: not-allowed;
+	opacity: 0.48;
+}
+
+.fdrop-item.is-disabled:hover,
+.fdrop-item:disabled:hover {
+	background: transparent;
+	color: var(--text-secondary);
+}
+
+.fdrop-note {
+	flex-shrink: 0;
+	color: var(--text-muted);
+	font-size: 10px;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+}
+
+.fdrop-check {
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 1.5px solid var(--text-muted);
+	border-radius: 4px;
+	color: var(--on-accent);
+}
+
+.fdrop-item.is-active .fdrop-check {
+	border-color: var(--accent-primary);
+	background: var(--accent-primary);
+}
+
+.fdrop-check svg {
+	width: 11px;
+	height: 11px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 3;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.fdrop-item-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.fdrop-empty {
+	padding: 12px 8px;
+	color: var(--text-muted);
+	font-size: 12px;
+	text-align: center;
 }
 
 .fdrop-range {
-	display: flex;
+	display: grid;
+	grid-template-columns: 1fr auto 1fr;
 	align-items: center;
 	gap: 6px;
 }
 
+.fdrop-num {
+	padding: 0 9px;
+}
+
+.fdrop-num::-webkit-outer-spin-button,
+.fdrop-num::-webkit-inner-spin-button {
+	-webkit-appearance: none;
+	margin: 0;
+}
+
 .fdrop-range-sep {
-	flex-shrink: 0;
 	color: var(--text-muted);
 	font-size: 13px;
+	text-align: center;
 }
 
 .filter-actions {
-	grid-column: 1 / -1;
+	grid-column: span 2;
+	align-self: end;
 	display: flex;
-	justify-content: flex-end;
-	gap: 10px;
+	gap: 8px;
+	min-width: 0;
 }
 
 .filter-action {
-	height: 36px;
-	padding: 0 14px;
+	flex: 1 1 0;
+	min-width: 0;
+	height: 40px;
+	padding: 0 10px;
 	border: 1px solid var(--border);
-	border-radius: 6px;
-	background: var(--surface-2);
+	border-radius: var(--radius-md);
+	background: var(--surface);
 	color: var(--text-secondary);
-	font-size: 11px;
+	font-size: 10px;
 	font-weight: 700;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
+	white-space: nowrap;
 	cursor: pointer;
 	-webkit-tap-highlight-color: transparent;
 	transition:
@@ -541,16 +748,11 @@
 }
 
 .filter-action:hover {
-	background: var(--bg-hover);
+	background: var(--surface-2);
 	color: var(--text-primary);
 }
 
 /*  Results toolbar + list/grid  */
-
-.search-results-view[hidden],
-#search-browse-view[hidden] {
-	display: none;
-}
 
 .list-toolbar {
 	display: flex;
@@ -621,6 +823,10 @@
 
 .search-note[hidden] {
 	display: none;
+}
+
+.search-results {
+	min-height: 120px;
 }
 
 .search-list {
@@ -762,119 +968,59 @@
 	margin-bottom: 8px;
 }
 
-/*  Shared section + genre browse styles  */
+/*  Paging  */
 
-.section-title {
-	font-size: 16px;
-	font-weight: 700;
-	color: var(--text-primary);
-	margin-bottom: 12px;
-}
-
-.section-head {
+.npager {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	margin-bottom: 12px;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 22px 0 8px;
 }
 
-.section-head .section-title {
-	margin-bottom: 0;
+.npager[hidden] {
+	display: none;
 }
 
-.see-all {
-	background: none;
-	border: 0;
-	padding: 8px 4px;
-	color: var(--accent-primary);
-	font-size: 13px;
-	font-weight: 600;
-	cursor: pointer;
-}
-
-/* Browse by genre: a 2-column grid of genre cards (name + anime count). */
-.browse-section {
-	margin: 0 0 20px;
-}
-
-.genre-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 10px;
-}
-
-.genre-grid .genre-card {
-	display: flex;
-	min-width: 0;
+.npager__btn,
+.npager__num {
+	min-width: 34px;
+	height: 34px;
+	padding: 0 8px;
+	display: inline-flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	width: 100%;
-	padding: 11px 13px;
-	border-radius: var(--radius-md);
-	text-align: left;
-}
-
-.genre-card .genre-name {
-	font-size: 14px;
-	font-weight: 600;
-	color: inherit;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.genre-count {
-	flex-shrink: 0;
-	font-size: 12px;
-	font-weight: 600;
-	color: var(--text-muted);
-	padding: 2px 8px;
-	border-radius: 999px;
-	background: var(--surface-2);
-}
-
-.genre-card.active .genre-count {
-	background: rgba(255, 255, 255, 0.18);
-	color: var(--on-accent);
-}
-
-.genre-group-label {
-	font-size: 12px;
-	font-weight: 700;
-	text-transform: uppercase;
-	letter-spacing: 0.8px;
-	color: var(--text-muted);
-	margin: 4px 0 8px;
-	grid-column: 1 / -1;
-}
-
-.chip {
-	flex-shrink: 0;
-	padding: 8px 14px;
-	border-radius: 999px;
+	justify-content: center;
+	border: 1px solid var(--border);
+	border-radius: 6px;
 	background: var(--surface);
 	color: var(--text-secondary);
 	font-size: 13px;
-	font-weight: 500;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	cursor: pointer;
-	font-family: sans-serif;
-	border: 1px solid var(--border);
+	-webkit-tap-highlight-color: transparent;
 	transition:
 		background var(--transition-fast),
 		color var(--transition-fast),
 		border-color var(--transition-fast);
 }
 
-.chip:hover {
+.npager__btn:hover:not(:disabled),
+.npager__num:hover {
 	background: var(--surface-2);
 	color: var(--text-primary);
 }
 
-.chip.active {
-	background: var(--accent-primary);
+.npager__btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.npager__num.is-active {
 	border-color: var(--accent-primary);
-	color: var(--on-accent);
+	background: var(--accent-soft);
+	color: var(--accent-primary);
+	font-weight: 700;
 }
 
 /* Animated "Searching…" heading shown while a query is in flight */
@@ -925,60 +1071,18 @@
 	background: var(--surface-2);
 }
 
-/* Active genre filter tag shown above the search results */
-.active-filter {
-	width: fit-content;
-	max-width: 100%;
-	margin: 0 0 14px;
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 6px 8px 6px 14px;
-	border-radius: 999px;
-	background: var(--accent-soft);
-	color: var(--text-primary);
-	font-size: 13px;
-	font-weight: 500;
+/*  Responsive: comix-style filter columns 6 → 4 → 3 → 2  */
+
+@media (max-width: 1200px) {
+	.filter-grid {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
 }
 
-.active-filter[hidden] {
-	display: none;
-}
-
-.active-filter-label {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.active-filter-label strong {
-	color: var(--accent-primary);
-	font-weight: 700;
-}
-
-.active-filter-clear {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-	width: 22px;
-	height: 22px;
-	border: 0;
-	border-radius: 50%;
-	background: transparent;
-	color: var(--text-secondary);
-	font-size: 16px;
-	line-height: 1;
-	cursor: pointer;
-}
-
-.active-filter-clear:hover {
-	background: var(--bg-hover);
-	color: var(--text-primary);
-}
-
-/* Narrow screens: stack the filter button and use one result column */
-@media (max-width: 860px) {
+@media (max-width: 960px) {
+	.filter-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
 	.search-list {
 		grid-template-columns: 1fr;
 	}
@@ -990,8 +1094,7 @@
 		align-items: stretch;
 		gap: 10px;
 	}
-	.search-shell,
-	.search-top.is-results .search-shell {
+	.search-shell {
 		max-width: none;
 	}
 	.filter-adv-toggle {
@@ -1020,5 +1123,29 @@
 	.search-pop__thumb {
 		width: 42px;
 		height: 56px;
+	}
+}
+
+@media (max-width: 640px) {
+	.filter-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.fdrop-pop {
+		position: fixed;
+		top: 50%;
+		left: 12px;
+		right: 12px;
+		z-index: 90;
+		transform: translateY(-50%);
+		max-height: 60vh;
+		overflow-y: auto;
+		box-shadow: 0 24px 56px -18px rgba(0, 0, 0, 0.6);
+	}
+	.fdrop-list {
+		max-height: 38vh;
+	}
+	.filter-action {
+		font-size: 9px;
+		letter-spacing: 0.02em;
 	}
 }

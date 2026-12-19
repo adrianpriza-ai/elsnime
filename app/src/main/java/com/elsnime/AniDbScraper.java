@@ -244,20 +244,156 @@ public final class AniDbScraper {
     }
 
 
-    /** Map a MAL-only genre to the closest AniList genre. MAL calls it
-     *  Suspense; AniList's fixed genre list calls it Thriller. Names with no
-     *  AniList equivalent are returned unchanged so the tier stays empty and
-     *  the search falls through to the MAL genre list. */
+    /** Full browse/search used by the comix-style Search page. Applies filters
+     *  at the AniList query level so totals and paging stay accurate.
+     *  Options: q, tags (JSONArray of names), format, status, min_ep, max_ep,
+     *  year_from, year_to, season, sort, page, adult. */
+    public JSONObject browse(JSONObject f) throws Exception {
+        final String query=f.optString("q","").trim();
+        final List<String> rawTags=new ArrayList<>();
+        JSONArray tagArray=f.optJSONArray("tags");
+        if(tagArray!=null)for(int i=0;i<tagArray.length();i++){
+            String t=tagArray.optString(i,"").trim();
+            if(!t.isEmpty()&&!rawTags.contains(t))rawTags.add(t);
+        }
+        final String format=enumValue(f.optString("format"),"TV","TV_SHORT","MOVIE","OVA","ONA","SPECIAL","MUSIC");
+        final String status=enumValue(f.optString("status"),"RELEASING","FINISHED","NOT_YET_RELEASED","HIATUS","CANCELLED");
+        final String season=enumValue(f.optString("season"),"WINTER","SPRING","SUMMER","FALL");
+        final String sortKey=f.optString("sort","relevance").trim().toLowerCase(Locale.US);
+        final String sort=browseSort(sortKey,query);
+        final int page=Math.max(1,f.optInt("page",1));
+        final int minEp=Math.max(0,f.optInt("min_ep",0));
+        final int maxEp=Math.max(0,f.optInt("max_ep",0));
+        final int yearFrom=Math.max(0,f.optInt("year_from",0));
+        final int yearTo=Math.max(0,f.optInt("year_to",0));
+        final boolean adult=f.optBoolean("adult",false);
+        String key="browse|"+String.join(",",rawTags)+"|"+query+"|"+sortKey+"|"+page+"|"+adult+"|"+format+"|"+status+"|"+minEp+"|"+maxEp+"|"+yearFrom+"|"+yearTo+"|"+season;
+        return cachedObject(key,TTL_DAY,()->{
+            List<String> genres=new ArrayList<>(),alTags=new ArrayList<>(),unsupported=new ArrayList<>();
+            JSONObject resolved=anilistTaxonomy();
+            for(String raw:rawTags){
+                JSONObject hit=resolveAniListTag(raw,resolved);
+                if(hit==null){unsupported.add(raw);continue;}
+                if(hit.optBoolean("genre"))genres.add(hit.optString("name"));
+                else alTags.add(hit.optString("name"));
+            }
+            final boolean otherFilters=!query.isEmpty()||format!=null||status!=null||season!=null||minEp>0||maxEp>0||yearFrom>0||yearTo>0;
+            JSONArray out=new JSONArray();
+            int total=0,lastPage=1;
+            boolean hasNext=false;
+            if(!unsupported.isEmpty()){
+                if(!otherFilters){
+                    // Some selected tags have no AniList match: use the full MAL
+                    // tag set through Jikan only when no AniList-only filter is set.
+                    JSONObject malPage=malMultiTagPage(rawTags,page,adult);
+                    if(malPage!=null){
+                        JSONArray j=malPage.optJSONArray("results");
+                        if(j!=null)for(int i=0;i<j.length();i++){JSONObject item=j.optJSONObject(i);if(item!=null)out.put(item);}
+                        total=malPage.optInt("total",out.length());
+                        lastPage=Math.max(page,malPage.optInt("lastPage",page));
+                        hasNext=malPage.optBoolean("hasNext",false);
+                    }
+                }
+                return new JSONObject().put("results",out).put("page",page).put("perPage",PER_PAGE).put("total",total).put("lastPage",lastPage).put("hasNext",hasNext).put("unsupported",new JSONArray(unsupported));
+            }
+            {
+                List<String> defs=new ArrayList<>(),args=new ArrayList<>();
+                JSONObject vars=new JSONObject();
+                defs.add("$page:Int");defs.add("$perPage:Int");defs.add("$sort:[MediaSort]");
+                args.add("type:ANIME");args.add("sort:$sort");
+                vars.put("page",page);vars.put("perPage",PER_PAGE);vars.put("sort",new JSONArray().put(sort));
+                if(!query.isEmpty()){defs.add("$q:String");args.add("search:$q");vars.put("q",query);}
+                if(!genres.isEmpty()){defs.add("$g:[String]");args.add("genre_in:$g");vars.put("g",new JSONArray(genres));}
+                if(!alTags.isEmpty()){defs.add("$t:[String]");args.add("tag_in:$t");vars.put("t",new JSONArray(alTags));}
+                if(format!=null){defs.add("$format:MediaFormat");args.add("format:$format");vars.put("format",format);}
+                if(status!=null){defs.add("$status:MediaStatus");args.add("status:$status");vars.put("status",status);}
+                if(minEp>1){defs.add("$minEp:Int");args.add("episodes_greater:$minEp");vars.put("minEp",minEp-1);}
+                if(maxEp>0){defs.add("$maxEp:Int");args.add("episodes_lesser:$maxEp");vars.put("maxEp",maxEp+1);}
+                if(yearFrom>0){defs.add("$yearFrom:FuzzyDateInt");args.add("startDate_greater:$yearFrom");vars.put("yearFrom",(yearFrom-1)*10000+1231);}
+                if(yearTo>0){defs.add("$yearTo:FuzzyDateInt");args.add("startDate_lesser:$yearTo");vars.put("yearTo",(yearTo+1)*10000+101);}
+                else if(sortKey.equals("oldest")&&yearFrom==0){args.add("startDate_greater:19000101");}
+                if(season!=null){defs.add("$season:MediaSeason");args.add("season:$season");vars.put("season",season);}
+                if(!adult)args.add("isAdult:false");
+                String fields="id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status season seasonYear description(asHtml:false) genres tags{name}";
+                String gql="query("+String.join(",",defs)+"){Page(page:$page,perPage:$perPage){pageInfo{total currentPage lastPage hasNextPage}media("+String.join(",",args)+"){"+fields+"}}}";
+                JSONObject data=postJson(ANILIST,new JSONObject().put("query",gql).put("variables",vars)).optJSONObject("data");
+                JSONObject pageObj=data==null?null:data.optJSONObject("Page");
+                JSONArray media=pageObj==null?null:pageObj.optJSONArray("media");
+                JSONObject info=pageObj==null?null:pageObj.optJSONObject("pageInfo");
+                if(media!=null)for(int i=0;i<media.length();i++){
+                    JSONObject item=media.optJSONObject(i);if(item==null)continue;
+                    JSONObject t=item.optJSONObject("title");String title=(t==null)?"":t.optString("english",t.optString("romaji"));
+                    JSONObject cover=item.optJSONObject("coverImage");
+                    out.put(new JSONObject().put("id",JSONObject.NULL).put("title",title).put("thumbnail",cover==null?"":cover.optString("large")).put("score",item.opt("averageScore")).put("anilist",item));
+                }
+                if(info!=null){total=info.optInt("total",out.length());lastPage=Math.max(page,info.optInt("lastPage",page));hasNext=info.optBoolean("hasNextPage",false);}
+                else {total=out.length();lastPage=page;hasNext=false;}
+            }
+            return new JSONObject().put("results",out).put("page",page).put("perPage",PER_PAGE).put("total",total).put("lastPage",lastPage).put("hasNext",hasNext);
+        });
+    }
+
+    private static String browseSort(String key,String query){
+        switch(key==null?"":key){
+            case "updated":return "UPDATED_AT_DESC";
+            case "newest":return "START_DATE_DESC";
+            case "oldest":return "START_DATE";
+            case "title":case "title_asc":return "TITLE_ENGLISH_ASC";
+            case "title_desc":return "TITLE_ENGLISH_DESC";
+            case "score":return "SCORE_DESC";
+            case "popularity":return "POPULARITY_DESC";
+            case "favorites":return "FAVOURITES_DESC";
+            case "trending":return "TRENDING_DESC";
+            default:return query==null||query.isEmpty()?"POPULARITY_DESC":"SEARCH_MATCH";
+        }
+    }
+
+    private static String enumValue(String value,String... allowed){
+        String v=value==null?"":value.trim().toUpperCase(Locale.US);
+        for(String a:allowed)if(a.equals(v))return v;
+        return null;
+    }
+
+    /** Translate MAL tag names to the exact AniList genre or tag name. Names
+     *  with no AniList equivalent return unchanged and resolveAniListTag()
+     *  reports them as unsupported. */
     private static String anilistGenreAlias(String tag){
         switch(normalize(tag)){
             case "suspense":return "Thriller";
+            case "boys love":return "Boys' Love";
+            case "girls love":return "Yuri";
+            case "adult cast":return "Primarily Adult Cast";
+            case "anthropomorphic":return "Anthropomorphism";
+            case "cgdct":return "Cute Girls Doing Cute Things";
+            case "childcare":return "Parenthood";
+            case "gourmet":return "Food";
+            case "harem":return "Female Harem";
+            case "idols female":return "Idol";
+            case "idols male":return "Idol";
+            case "magical sex shift":return "Gender Bending";
+            case "medical":return "Medicine";
+            case "organized crime":return "Criminal Organization";
+            case "reverse harem":return "Male Harem";
+            case "time travel":return "Time Manipulation";
+            case "video game":return "Video Games";
+            case "workplace":return "Work";
             default:return tag;
         }
     }
 
-    /** Map a user-facing genre name to the exact AniList tag name. MAL renamed
-     *  Yaoi/Yuri to Boys Love/Girls Love in 2021 and AniList spells the BL tag
-     *  with an apostrophe, so the chip name alone never matches its taxonomy. */
+    /** Resolve one MAL tag against AniList's taxonomy, or null when AniList
+     *  has no matching genre or tag. */
+    private static JSONObject resolveAniListTag(String raw,JSONObject taxonomy) throws Exception{
+        if(raw==null||taxonomy==null)return null;
+        String key=normalize(raw);
+        String hit=taxonomy.has(key)?taxonomy.optString(key):null;
+        if(hit==null||hit.isEmpty()){
+            String alias=normalize(anilistGenreAlias(raw));
+            hit=taxonomy.has(alias)?taxonomy.optString(alias):null;
+        }
+        if(hit==null||hit.isEmpty())return null;
+        return new JSONObject().put("name",hit).put("genre",anilistGenres.contains(hit));
+    }
     /** One page of AniList media filtered by ANDed genres, ANDed tags, an
      *  optional title search, a sort, and a page number. Returns the raw media
      *  array, or null if the request failed. Mature content is excluded at the
@@ -303,18 +439,29 @@ public final class AniDbScraper {
      *  intersect by genre id so AND semantics hold. Returns null (never
      *  throws) when Jikan is unavailable or a tag has no MAL genre. */
     private JSONArray malMultiTag(List<String> tags,int page) throws Exception {
+        JSONObject malPage=malMultiTagPage(tags,page,true);
+        return malPage==null?null:malPage.optJSONArray("results");
+    }
+    private JSONObject malMultiTagPage(List<String> tags,int page,boolean adult) throws Exception {
         try{
             JSONArray tags2=tags();
             List<Integer> ids=new ArrayList<>();
             for(String name:tags){
-                for(int i=0;i<tags2.length();i++){JSONObject t=tags2.optJSONObject(i);if(t!=null&&name!=null&&name.equalsIgnoreCase(t.getString("name"))){ids.add(t.getInt("mal_id"));break;}}
+                for(int i=0;i<tags2.length();i++){JSONObject t=tags2.optJSONObject(i);if(t!=null&&name!=null&&name.equalsIgnoreCase(t.optString("name"))){ids.add(t.optInt("id"));break;}}
             }
             if(ids.isEmpty())return null;
             StringBuilder g=new StringBuilder();
             for(int i=0;i<ids.size();i++){if(i>0)g.append(",");g.append(ids.get(i));}
-            JSONArray data=jikan("/anime?genres="+g.toString()+"&page="+page+"&order_by=members&sort=desc&sfw=false").optJSONArray("data");
+            JSONObject root=jikan("/anime?genres="+g.toString()+"&page="+page+"&order_by=members&sort=desc&sfw="+(adult?"false":"true"));
+            JSONArray data=root.optJSONArray("data");
             JSONArray out=new JSONArray();if(data!=null)for(int i=0;i<data.length();i++){JSONObject e=data.optJSONObject(i);if(e!=null)out.put(normalizeJikan(e));}
-            return out.length()==0?null:out;
+            if(out.length()==0)return null;
+            JSONObject pageInfo=root.optJSONObject("pagination");
+            JSONObject items=pageInfo==null?null:pageInfo.optJSONObject("items");
+            int total=items==null?out.length():items.optInt("total",out.length());
+            int lastPage=pageInfo==null?Math.max(page,(int)Math.ceil(total/(double)out.length())):Math.max(page,pageInfo.optInt("last_visible_page",page));
+            boolean hasNext=pageInfo==null?page<lastPage:pageInfo.optBoolean("has_next_page",page<lastPage);
+            return new JSONObject().put("results",out).put("total",total).put("lastPage",lastPage).put("hasNext",hasNext);
         }catch(Exception e){return null;}
     }
     private JSONArray merge(JSONArray a,JSONArray b) throws Exception {
@@ -350,23 +497,41 @@ public final class AniDbScraper {
         }catch(Exception e){return null;}
     }
 
-    /** All browsable categories in one list, each tagged with its category so
-     *  the UI can group them: MAL explicit genres, demographics (Seinen,
-     *  Shoujo, ...) and themes (Harem, Isekai, ...). Each endpoint is fetched
-     *  independently so one failing (Jikan/MAL outages) doesn't blank the rest.
-     *  Key bumped to tags2 so a stale pre-category cache can't linger. */
-    public JSONArray tags() throws Exception { return cachedArray("tags2",TTL_DAY,()->{
+    /** All browsable categories in one list. Jikan's /genres/anime returns all
+     *  four MAL categories together; split them by id so the UI can group
+     *  genres, demographics and themes without relying on missing endpoints.
+     *  Each tag also carries its AniList match (or supported=false) so the UI
+     *  can disable filters that cannot run against AniList. Key bumped to
+     *  tags3 so stale tag caches without support metadata are dropped. */
+    private static final Set<Integer> MAL_GENRE_IDS=new HashSet<>(Arrays.asList(1,2,4,5,7,8,10,14,22,24,26,28,30,36,37,41,46,47));
+    private static final Set<Integer> MAL_EXPLICIT_GENRE_IDS=new HashSet<>(Arrays.asList(9,12,49));
+    private static final Set<Integer> MAL_DEMOGRAPHIC_IDS=new HashSet<>(Arrays.asList(15,25,27,42,43));
+    private static String malTagCategory(int id){
+        if(MAL_DEMOGRAPHIC_IDS.contains(id))return "demographic";
+        if(MAL_GENRE_IDS.contains(id)||MAL_EXPLICIT_GENRE_IDS.contains(id))return "genre";
+        return "theme";
+    }
+    public JSONArray tags() throws Exception { return cachedArray("tags3",TTL_DAY,()->{
+        JSONObject root=null;
+        try{root=jikan("/genres/anime");}catch(Exception ignored){}
+        JSONObject taxonomy=null;
+        try{taxonomy=anilistTaxonomy();}catch(Exception ignored){}
         JSONArray out=new JSONArray();
-        mergeTags(out,"/genres/anime","genre");
-        mergeTags(out,"/genres/demographics","demographic");
-        mergeTags(out,"/genres/themes","theme");
+        JSONArray data=root==null?null:root.optJSONArray("data");
+        if(data!=null)for(int i=0;i<data.length();i++){
+            JSONObject x=data.optJSONObject(i);if(x==null)continue;
+            String name=x.optString("name","").trim();if(name.isEmpty())continue;
+            int id=x.optInt("mal_id",0);
+            JSONObject item=new JSONObject().put("id",id).put("name",name).put("count",x.optInt("count",0)).put("category",malTagCategory(id));
+            if(taxonomy!=null){
+                JSONObject hit=resolveAniListTag(name,taxonomy);
+                item.put("supported",hit!=null);
+                if(hit!=null)item.put("anilist",hit.optString("name"));
+            }
+            out.put(item);
+        }
         return out;
     }); }
-    private void mergeTags(JSONArray out,String path,String category){
-        try{JSONArray data=jikan(path).optJSONArray("data");
-            if(data!=null)for(int i=0;i<data.length();i++){JSONObject x=data.optJSONObject(i);if(x!=null)out.put(new JSONObject().put("id",x.optInt("mal_id")).put("name",x.optString("name")).put("count",x.optInt("count")).put("category",category));}
-        }catch(Exception ignored){}
-    }
 
     /** AniSkip: resolve the show's MAL id (via AniList, cached) and fetch the
      *  community skip times for an episode over the app's own transport, so

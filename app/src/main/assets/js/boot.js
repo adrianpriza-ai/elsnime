@@ -6,10 +6,10 @@ document.addEventListener('keydown', e => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
     if (e.key === 'Escape') {
-      // Escape closes suggestions first, then clears/blurs the search box.
-      const resultsView = document.getElementById('search-results-view');
-      const resultsOpen = !!(resultsView && !resultsView.hidden);
-      if (document.activeElement === searchInput && (searchInput.value.trim() || resultsOpen)) {
+      // Escape closes filter popovers first, then suggestions, then clears the search.
+      if (window.__closeSearchFilterPopover && window.__closeSearchFilterPopover()) return;
+      const activeSearch = window.__hasActiveSearchState ? window.__hasActiveSearchState() : false;
+      if (document.activeElement === searchInput && activeSearch) {
         clearAllFilters();
       } else {
         closeSearchPop();
@@ -68,6 +68,7 @@ document.addEventListener('keydown', e => {
 // Returns true when the press was consumed by the app, false when the user is on
 // a root tab and Android should exit.
 window.handleAppBack = function() {
+  if (window.__closeSearchFilterPopover && window.__closeSearchFilterPopover()) return true;
   const confirmModal = document.getElementById('confirm-modal');
   if (confirmModal && !confirmModal.hidden) {
     closeConfirm(false);
@@ -115,7 +116,7 @@ window.handleAppBack = function() {
     closeSearchPop();
     return true;
   }
-  if (activeId === 'search' && (searchInput.value.trim() || activeGenreChip() || !document.getElementById('search-results-view').hidden)) {
+  if (activeId === 'search' && window.__hasActiveSearchState && window.__hasActiveSearchState()) {
     clearAllFilters();
     return true;
   }
@@ -176,7 +177,7 @@ async function refreshCurrentView() {
   let cachePrefixes = '';
   if (id === 'home') cachePrefixes = 'trending,alltime,upcoming,newepisodes';
   else if (id === 'search') {
-    cachePrefixes = (searchInput.value.trim() || activeGenreChip()) ? 'anidb-search|,anidb-resolve|' : 'trending,alltime,tags2,anidb-search|,browse|';
+    cachePrefixes = 'browse|,tags3,anidb-search|,anidb-resolve|';
   }
   else if (id === 'library') {
     cachePrefixes = '';
@@ -185,11 +186,7 @@ async function refreshCurrentView() {
   try {
     if (id === 'home') await loadHome();
     else    if (id === 'search') {
-      const chip = activeGenreChip();
-      const searchOpts = { keepFilters: true, force: true };
-      if (searchInput.value.trim()) await doSearch(searchInput.value.trim(), '', searchOpts);
-      else if (chip) await doSearch('', chip.dataset.genre, searchOpts);
-      else { await loadTrending(); loadTags(true); }
+      if (window.__refreshSearch) await window.__refreshSearch();
     }
     else if (id === 'library') {
       if (librarySection === 'hub') loadContinueWatching(document.getElementById('you-history-section'));

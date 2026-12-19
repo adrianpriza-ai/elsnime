@@ -1,14 +1,15 @@
-//  Search: comix-style instant suggestions, browse grid, and rich results
+//  Search: comix-style instant suggestions, full filter grid, results and paging
 let searchTimer;
-let searchSeq = 0; // bumped on every new search/clear so stale responses are ignored
+let queryReloadTimer = null;
 let searchInput = null;
-let searchMode = 'browse'; // 'browse' | 'results'
-let currentSearchQuery = '';
-let currentSearchTag = '';
-let searchRawResults = [];
 let searchFilterTimer = null;
-let searchFilterOpen = false;
-let searchLoading = false;
+let searchFiltersOpen = true;
+let browseSeq = 0;
+let browseResults = [];
+let browseTotal = 0;
+let browseLastPage = 1;
+let browseHasNext = false;
+let browseLoaded = false;
 
 // Suggestion popup state.
 let searchPopOpen = false;
@@ -22,6 +23,7 @@ let searchPopSeq = 0;
 let searchViewMode = 'list';
 try {
   if (window.localStorage.getItem('elsnime_search_view') === 'grid') searchViewMode = 'grid';
+  if (window.localStorage.getItem('elsnime_search_filters_open') === '0') searchFiltersOpen = false;
 } catch (_) {}
 
 // Short-lived response cache so typing suggestions and pressing Enter reuse the
@@ -30,16 +32,30 @@ const SEARCH_CACHE_TTL = 60000;
 const searchCache = new Map();
 
 const DEFAULT_SEARCH_FILTERS = {
-  sort: 'match',
+  sort: 'relevance',
+  rating: 'safe',
   format: 'any',
-  genre: 'any',
+  genres: [],
+  demographics: [],
+  themes: [],
   status: 'any',
   minEp: '',
   maxEp: '',
   yearFrom: '',
   yearTo: '',
+  season: 'any',
+  page: 1,
 };
-let searchFilters = { ...DEFAULT_SEARCH_FILTERS };
+let searchFilters = cloneSearchFilters(DEFAULT_SEARCH_FILTERS);
+
+function cloneSearchFilters(f) {
+  return {
+    ...f,
+    genres: [...(f.genres || [])],
+    demographics: [...(f.demographics || [])],
+    themes: [...(f.themes || [])],
+  };
+}
 
 // Show/hide the in-field × button based on whether the box has text.
 function updateSearchClear() {
@@ -95,11 +111,11 @@ function removeRecentSearch(q) {
 
 function runRecentSearch(q) {
   if (!q) return;
-  searchInput.value = q;
-  updateSearchClear();
-  document.querySelectorAll('.chip.active').forEach(chip => chip.classList.remove('active'));
   closeSearchPop();
-  doSearch(q, '', { keepFilters: false });
+  if (searchInput) searchInput.value = q;
+  updateSearchClear();
+  searchFilters.page = 1;
+  loadBrowse();
 }
 
 function clearRecentSearches() {
@@ -111,86 +127,31 @@ function renderRecentSearches() {
   renderSearchPop();
 }
 
-// The currently-selected genre chip, if any (used across files so the empty
-// search box doesn't lose the active genre filter on navigation/refresh).
-function activeGenreChip() {
-  return document.querySelector('.chip.active');
-}
-
-// Flat 'Genre: X ×' tag above the results, shown for genre-chip searches.
-function renderActiveFilter() {
-  const el = document.getElementById('active-filter');
-  if (!el) return;
-  const chip = activeGenreChip();
-  const tag = chip ? chip.dataset.genre : (currentSearchTag || '');
-  if (tag) {
-    el.innerHTML =
-      `<span class="active-filter-label">Genre: <strong>${escapeHTML(tag)}</strong></span>` +
-      `<button type="button" class="active-filter-clear" onclick="clearGenreFilter()" aria-label="Clear genre filter" title="Clear">×</button>`;
-    el.hidden = false;
-    return;
-  }
-  el.hidden = true;
-}
-
-function showSearchResultsView(show) {
-  const browse = document.getElementById('search-browse-view');
-  const results = document.getElementById('search-results-view');
-  const top = document.getElementById('search-top');
-  const adv = document.getElementById('search-adv-toggle');
-  if (browse) browse.hidden = !!show;
-  if (results) results.hidden = !show;
-  if (top) top.classList.toggle('is-results', !!show);
-  if (adv) adv.hidden = !show;
-}
-
-// Returns the Search tab to the browse/trending view and forgets any in-flight
-// or pending search so a stale response can't render over the fresh state.
-function resetSearchToTrending() {
+// Returns the Search tab to the default browse view and forgets any in-flight
+// or pending search so stale responses cannot render over fresh state.
+function resetSearchState() {
   clearTimeout(searchTimer);
+  clearTimeout(queryReloadTimer);
   clearTimeout(searchFilterTimer);
-  searchSeq++;
   searchPopSeq++;
-  searchMode = 'browse';
-  currentSearchQuery = '';
-  currentSearchTag = '';
-  searchRawResults = [];
-  searchLoading = false;
-  searchFilters = { ...DEFAULT_SEARCH_FILTERS };
+  searchFilters = cloneSearchFilters(DEFAULT_SEARCH_FILTERS);
   searchPopOpen = false;
   searchPopQuery = '';
   searchPopItems = [];
   searchPopLoading = false;
   searchPopError = '';
   if (searchInput) searchInput.value = '';
-  document.querySelectorAll('.chip.active').forEach(chip => chip.classList.remove('active'));
+  closeAllFilterPopovers();
   syncSearchFilterControls();
-  setSearchFiltersOpen(false);
   closeSearchPop();
   updateSearchClear();
   renderRecentSearches();
-  const results = document.getElementById('search-results');
-  if (results) results.innerHTML = '';
-  setResultsNote('', false);
-  const count = document.getElementById('results-count');
-  if (count) count.textContent = '0 items';
-  showSearchResultsView(false);
-  const trending = document.getElementById('trending-section');
-  if (trending) trending.style.display = 'block';
-  loadTrending();
-  renderActiveFilter();
 }
 
-// Drops the genre filter: un-highlights the chip, hides the tag, and returns
-// the Search tab to the browse view. Shared by the × button, chip re-tap,
-// and the system back button.
-function clearGenreFilter() {
-  resetSearchToTrending();
-}
-
-// Clears every active filter at once: the text box and any selected genre chip.
+// Clears the text box, every filter and page, then reloads the default browse.
 function clearAllFilters() {
-  resetSearchToTrending();
+  resetSearchState();
+  loadBrowse();
 }
 
 function showRecentSearchPop() {
@@ -203,18 +164,17 @@ function showRecentSearchPop() {
 }
 
 // The in-field × button: clears text and keeps the box focused for another
-// query in browse mode; in results/genre mode it returns to the browse view.
+// query; filters stay selected.
 function clearSearchInput() {
   if (!searchInput) return;
   searchInput.value = '';
-  if (searchMode === 'results' || activeGenreChip()) {
-    resetSearchToTrending();
-  } else {
-    clearTimeout(searchTimer);
-    searchPopSeq++;
-    updateSearchClear();
-  }
-  // Stay in the box and show recent searches, like comix's clear button.
+  clearTimeout(searchTimer);
+  queryReloadTimer = null;
+  searchPopSeq++;
+  updateSearchClear();
+  searchFilters.page = 1;
+  closeSearchPop();
+  loadBrowse();
   showRecentSearchPop();
   searchInput.focus();
 }
@@ -262,11 +222,13 @@ function formatLabel(value) {
 
 function formatCategory(value) {
   const key = String(value == null ? '' : value).toUpperCase().replace(/[\s-]+/g, '_');
-  if (key === 'TV' || key === 'TV_SHORT') return 'TV';
+  if (key === 'TV_SHORT') return 'TV_SHORT';
+  if (key === 'TV') return 'TV';
   if (key === 'MOVIE' || key === 'FILM') return 'MOVIE';
   if (key === 'OVA' || key === 'OAD') return 'OVA';
   if (key === 'ONA') return 'ONA';
   if (key === 'SPECIAL') return 'SPECIAL';
+  if (key === 'MUSIC') return 'MUSIC';
   return key;
 }
 
@@ -281,12 +243,18 @@ function statusCategory(value) {
   return '';
 }
 
+function statusFilterKey(value) {
+  const key = String(value == null ? '' : value).trim();
+  if (key === 'NOT_YET_RELEASED' || key === 'UPCOMING') return 'upcoming';
+  return key.toLowerCase();
+}
+
 function statusLabel(value) {
   return ({
     releasing: 'Releasing',
     finished: 'Finished',
     upcoming: 'Upcoming',
-    hiatus: 'Hiatus',
+    hiatus: 'On hiatus',
     cancelled: 'Cancelled',
   })[statusCategory(value)] || '';
 }
@@ -364,7 +332,6 @@ function closeSearchPop() {
 }
 
 function searchPopItemHTML(r, index) {
-  const al = r && r.anilist ? r.anilist : {};
   const title = searchCardTitle(r);
   const img = escapeHTML(lowPosterUrl(r.anilist, r.thumbnail, true));
   const meta = searchItemMeta(r);
@@ -463,11 +430,13 @@ function viewAllSearchResults() {
   const q = (searchPopQuery || (searchInput && searchInput.value) || '').trim();
   if (!q) return;
   closeSearchPop();
-  doSearch(q, '', { keepFilters: false });
+  if (searchInput) searchInput.value = q;
+  updateSearchClear();
+  searchFilters.page = 1;
+  loadBrowse();
 }
 
-function searchCacheKey(q, tag) {
-  if (tag) return 'tag:' + String(tag).trim().toLowerCase();
+function searchCacheKey(q) {
   const lang = S.settings.sub_lang || 'sub';
   return 'q:' + String(q || '').trim().toLowerCase() + '|' + lang;
 }
@@ -549,26 +518,23 @@ function mergeSearchResults(local, remote) {
   return out;
 }
 
-// One shared fetch path for both the instant popup and the results page.
-// Local SQLite hits render first through onLocal; the network response then
-// replaces/merges them when it arrives.
-async function fetchSearchData(q, tag, opts = {}) {
+// One shared suggestion fetch path: local SQLite hits render first through
+// onLocal; the network response then replaces/merges them when it arrives.
+async function fetchSearchData(q, opts = {}) {
   const force = !!opts.force;
   const isCurrent = typeof opts.isCurrent === 'function' ? opts.isCurrent : () => true;
   const onLocal = typeof opts.onLocal === 'function' ? opts.onLocal : null;
-  const key = searchCacheKey(q, tag);
+  const key = searchCacheKey(q);
   if (!force) {
     const hit = getSearchCache(key);
     if (hit) return hit;
   }
-  const query = tag
-    ? `tag=${encodeURIComponent(tag)}`
-    : `q=${encodeURIComponent(q)}&type=${S.settings.sub_lang || 'sub'}`;
+  const query = `q=${encodeURIComponent(q)}&type=${S.settings.sub_lang || 'sub'}`;
   // Start the network request now so it runs in parallel with the local index
   // lookup; saved results render without waiting for the network.
   const networkPromise = api.get(`/api/search?${query}`).catch(() => null);
   let local = [];
-  if (q && !tag) {
+  if (q) {
     const cached = await api.get(`/api/search/local?q=${encodeURIComponent(q)}`).catch(() => null);
     if (Array.isArray(cached) && cached.length) {
       local = cached;
@@ -592,7 +558,7 @@ async function fetchSearchData(q, tag, opts = {}) {
 
 function loadSearchSuggestions(q) {
   const seq = ++searchPopSeq;
-  return fetchSearchData(q, '', {
+  return fetchSearchData(q, {
     isCurrent: () => seq === searchPopSeq && searchPopOpen && searchPopQuery === q,
     onLocal: local => {
       if (seq !== searchPopSeq || searchPopQuery !== q) return;
@@ -620,7 +586,7 @@ function startSearchSuggestions(q, immediate) {
   clearTimeout(searchTimer);
   searchPopSeq++;
   searchPopQuery = q;
-  const cached = getSearchCache(searchCacheKey(q, ''));
+  const cached = getSearchCache(searchCacheKey(q));
   if (cached) {
     searchPopLoading = false;
     searchPopItems = filterAdultItems(cached.results || []).slice(0, 6);
@@ -635,112 +601,275 @@ function startSearchSuggestions(q, immediate) {
   searchTimer = setTimeout(() => loadSearchSuggestions(q), immediate ? 0 : 180);
 }
 
-//  Browse by genre: a 2-column grid of genre cards (name + anime count)
-const GENRE_CATEGORIES = ['genre', 'demographic', 'theme'];
-const GENRE_CATEGORY_LABELS = { genre: 'Genres', demographic: 'Demographics', theme: 'Themes' };
-const GENRE_PREVIEW_COUNT = 8;
-// MAL genre ids that are inherently adult (Hentai, Erotica). Their cards are
-// hidden from the browse grid while "Show 18+ content" is off.
-const ADULT_GENRE_IDS = new Set([12, 49]);
-let genreTags = [];
-let genreBrowseExpanded = false;
-let genreAdultState = null;
-
-function genreCardHTML(tag) {
-  const count = tag.count > 0 ? `<span class="genre-count">${tag.count}</span>` : '';
-  return `<button type="button" class="chip genre-card" data-genre="${escapeHTML(tag.name)}">` +
-    `<span class="genre-name">${escapeHTML(tag.name)}</span>${count}</button>`;
-}
-
-function renderGenreGrid() {
-  const grid = document.getElementById('genre-grid');
-  if (!grid) return;
-  // Keep the active filter across re-renders (the toggle rebuilds the grid).
-  const activeChip = activeGenreChip();
-  const prevActive = activeChip ? activeChip.dataset.genre : null;
-  const adult = showAdultContent();
-  genreAdultState = adult;
-  const tags = adult
-    ? genreTags
-    : genreTags.filter(t => !ADULT_GENRE_IDS.has(Number(t.id)));
-  const byCat = {};
-  GENRE_CATEGORIES.forEach(cat => (byCat[cat] = []));
-  tags.forEach(tag => {
-    const cat = GENRE_CATEGORIES.includes(tag.category) ? tag.category : 'genre';
-    byCat[cat].push(tag);
-  });
-  GENRE_CATEGORIES.forEach(cat => byCat[cat].sort((a, b) => (b.count || 0) - (a.count || 0)));
-  // No point in a "Show all" toggle when there's nothing beyond the preview.
-  const toggle = document.getElementById('browse-toggle');
-  if (toggle) {
-    toggle.hidden = tags.length <= GENRE_PREVIEW_COUNT;
-    toggle.textContent = genreBrowseExpanded ? 'Show less' : 'Show all';
-  }
-  let html;
-  if (genreBrowseExpanded) {
-    html = GENRE_CATEGORIES
-      .filter(cat => byCat[cat].length)
-      .map(cat =>
-        `<div class="genre-group-label">${GENRE_CATEGORY_LABELS[cat]}</div>` + byCat[cat].map(genreCardHTML).join('')
-      )
-      .join('');
-  } else {
-    html = byCat.genre.slice(0, GENRE_PREVIEW_COUNT).map(genreCardHTML).join('');
-  }
-  grid.innerHTML = html;
-  grid.querySelectorAll('.chip').forEach(chip => {
-    bindGenreChip(chip);
-    if (chip.dataset.genre === prevActive) chip.classList.add('active');
-  });
-}
-
-// Settings > Mature content changes what the Search tab may show. Rebuild the
-// genre list and re-filter open results when the user returns to Search.
-window.__syncSearchContent = function syncSearchContent() {
-  const adult = showAdultContent();
-  if (genreAdultState === adult) return;
-  genreAdultState = adult;
-  if (genreTags.length) {
-    renderGenreGrid();
-    populateFilterGenres();
-  }
-  if (searchMode === 'results' && searchRawResults.length) applySearchFiltersAndRender();
+//  Full filter grid: tags come from /api/tags and group into three multi-selects
+const MULTI_FILTERS = {
+  genres: 'genre',
+  demographics: 'demographic',
+  themes: 'theme',
 };
+// MAL genre ids that are inherently adult (Hentai, Erotica). Their options are
+// hidden while "Show 18+ content" is off.
+const ADULT_GENRE_IDS = new Set([12, 49]);
+const FALLBACK_TAGS = [
+  { id: 1, name: 'Action', category: 'genre' },
+  { id: 2, name: 'Adventure', category: 'genre' },
+  { id: 4, name: 'Comedy', category: 'genre' },
+  { id: 8, name: 'Drama', category: 'genre' },
+  { id: 10, name: 'Fantasy', category: 'genre' },
+  { id: 14, name: 'Horror', category: 'genre' },
+  { id: 7, name: 'Mystery', category: 'genre' },
+  { id: 22, name: 'Romance', category: 'genre' },
+  { id: 24, name: 'Sci-Fi', category: 'genre' },
+  { id: 36, name: 'Slice of Life', category: 'genre' },
+  { id: 30, name: 'Sports', category: 'genre' },
+  { id: 37, name: 'Supernatural', category: 'genre' },
+  { id: 41, name: 'Suspense', category: 'genre' },
+  { id: 43, name: 'Josei', category: 'demographic' },
+  { id: 42, name: 'Seinen', category: 'demographic' },
+  { id: 25, name: 'Shoujo', category: 'demographic' },
+  { id: 27, name: 'Shounen', category: 'demographic' },
+  { id: 9, name: 'Ecchi', category: 'genre' },
+  { id: 62, name: 'Isekai', category: 'theme' },
+  { id: 35, name: 'Harem', category: 'theme' },
+  { id: 58, name: 'Magic', category: 'theme' },
+  { id: 23, name: 'School', category: 'theme' },
+];
+const ANILIST_TAG_ALIASES = {
+  suspense: 'Thriller',
+  'boys love': "Boys' Love",
+  'girls love': 'Yuri',
+  'adult cast': 'Primarily Adult Cast',
+  anthropomorphic: 'Anthropomorphism',
+  cgdct: 'Cute Girls Doing Cute Things',
+  childcare: 'Parenthood',
+  gourmet: 'Food',
+  harem: 'Female Harem',
+  'idols female': 'Idol',
+  'idols male': 'Idol',
+  'magical sex shift': 'Gender Bending',
+  medical: 'Medicine',
+  'organized crime': 'Criminal Organization',
+  'reverse harem': 'Male Harem',
+  'time travel': 'Time Manipulation',
+  'video game': 'Video Games',
+  workplace: 'Work',
+};
+let genreTags = [];
+let unsupportedTagNames = new Set();
+let tagsLoaded = false;
+let tagsLoading = false;
 
-// "Show all" toggles between just the main genres and the full grouped list
-// (genres + demographics + themes).
-function toggleGenreBrowse() {
-  genreBrowseExpanded = !genreBrowseExpanded;
-  renderGenreGrid();
+function anilistTagAlias(name) {
+  const key = String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return ANILIST_TAG_ALIASES[key] || name;
 }
 
-function populateFilterGenres() {
-  const sel = document.getElementById('sf-genre');
-  if (!sel) return;
-  const tags = showAdultContent()
-    ? genreTags
-    : genreTags.filter(t => !ADULT_GENRE_IDS.has(Number(t.id)));
-  const names = [...new Set(tags.map(t => t.name).filter(Boolean))]
+function refreshUnsupportedTagNames() {
+  unsupportedTagNames = new Set(
+    genreTags
+      .filter(t => t && t.supported === false)
+      .map(t => String(t.name || '').trim())
+      .filter(Boolean)
+  );
+}
+
+function isUnsupportedTag(name) {
+  return unsupportedTagNames.has(name);
+}
+
+function pruneUnsupportedSelections() {
+  if (!unsupportedTagNames.size) return false;
+  let changed = false;
+  ['genres', 'demographics', 'themes'].forEach(kind => {
+    const before = searchFilters[kind].length;
+    searchFilters[kind] = searchFilters[kind].filter(name => !unsupportedTagNames.has(name));
+    if (before !== searchFilters[kind].length) changed = true;
+  });
+  if (changed) {
+    searchFilters.page = 1;
+    syncSearchFilterControls();
+  }
+  return changed;
+}
+
+function tagsForMulti(kind) {
+  const category = MULTI_FILTERS[kind];
+  const adult = showAdultContent();
+  return genreTags
+    .filter(t => t && t.category === category && (adult || !ADULT_GENRE_IDS.has(Number(t.id))))
+    .map(t => String(t.name || '').trim())
+    .filter(Boolean)
+    .filter((v, i, arr) => arr.indexOf(v) === i)
     .sort((a, b) => a.localeCompare(b));
-  const previous = searchFilters.genre || 'any';
-  sel.innerHTML = '<option value="any">Any</option>' +
-    names.map(name => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join('');
-  sel.value = [...sel.options].some(o => o.value === previous) ? previous : 'any';
-  searchFilters.genre = sel.value;
+}
+
+function multiOptionHTML(kind, name) {
+  const on = searchFilters[kind].includes(name);
+  const disabled = isUnsupportedTag(name);
+  const action = disabled ? '' : ` onclick="toggleMultiFilter('${kind}', this.dataset.value)"`;
+  return `<button type="button" class="fdrop-item${on ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}" role="option" aria-selected="${on}" aria-disabled="${disabled}"${disabled ? ' disabled title="No matching AniList tag"' : ''} data-value="${escapeHTML(name)}"${action}>
+    <span class="fdrop-check" aria-hidden="true">${on ? '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>' : ''}</span>
+    <span class="fdrop-item-label">${escapeHTML(name)}</span>${disabled ? '<span class="fdrop-note">Not supported</span>' : ''}
+  </button>`;
+}
+
+function renderMultiFilterOptions(kind) {
+  const list = document.getElementById('sf-' + kind + '-list');
+  if (!list) return;
+  const names = tagsForMulti(kind);
+  list.innerHTML = names.length
+    ? names.map(name => multiOptionHTML(kind, name)).join('')
+    : '<div class="fdrop-empty">No options yet</div>';
+  updateMultiFilterButton(kind);
+}
+
+function updateMultiFilterButton(kind) {
+  const arr = searchFilters[kind] || [];
+  const valueEl = document.getElementById('sf-' + kind + '-value');
+  const badge = document.getElementById('sf-' + kind + '-badge');
+  const btn = document.getElementById('sf-' + kind + '-btn');
+  if (valueEl) {
+    valueEl.textContent = arr.length === 0 ? 'Any' : (arr.length === 1 ? arr[0] : `${arr.length} selected`);
+  }
+  if (badge) {
+    badge.hidden = arr.length === 0;
+    badge.textContent = String(arr.length);
+  }
+  if (btn) {
+    const wrap = btn.closest('.fdrop');
+    if (wrap) wrap.classList.toggle('is-filtered', arr.length > 0);
+  }
+}
+
+function updateMultiOptionStates(kind) {
+  const list = document.getElementById('sf-' + kind + '-list');
+  if (!list) return;
+  list.querySelectorAll('.fdrop-item').forEach(item => {
+    const on = searchFilters[kind].includes(item.dataset.value);
+    item.classList.toggle('is-active', on);
+    item.setAttribute('aria-selected', String(on));
+    const check = item.querySelector('.fdrop-check');
+    if (check) check.innerHTML = on ? '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>' : '';
+  });
+}
+
+function filterMultiOptions(kind, query) {
+  const q = String(query || '').trim().toLowerCase();
+  const list = document.getElementById('sf-' + kind + '-list');
+  if (!list) return;
+  list.querySelectorAll('.fdrop-item').forEach(item => {
+    item.hidden = !!q && !String(item.dataset.value || '').toLowerCase().includes(q);
+  });
+}
+
+function closeAllFilterPopovers() {
+  document.querySelectorAll('.fdrop.is-open').forEach(wrap => {
+    wrap.classList.remove('is-open');
+    const pop = wrap.querySelector('.fdrop-pop');
+    if (pop) pop.hidden = true;
+    const btn = wrap.querySelector('.fdrop-btn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function toggleFilterPopover(kind) {
+  const pop = document.getElementById('sf-' + kind + '-pop');
+  if (!pop) return;
+  const wasOpen = !pop.hidden;
+  closeAllFilterPopovers();
+  if (wasOpen) return;
+  const wrap = pop.closest('.fdrop');
+  if (wrap) wrap.classList.add('is-open');
+  pop.hidden = false;
+  const btn = document.getElementById('sf-' + kind + '-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  const search = document.getElementById('sf-' + kind + '-search');
+  if (search) {
+    search.value = '';
+    filterMultiOptions(kind, '');
+    search.focus();
+  }
+}
+
+function toggleMultiFilter(kind, value) {
+  if (!MULTI_FILTERS[kind] || !value || isUnsupportedTag(value)) return;
+  const arr = searchFilters[kind];
+  const idx = arr.indexOf(value);
+  if (idx >= 0) arr.splice(idx, 1);
+  else arr.push(value);
+  updateMultiOptionStates(kind);
+  updateMultiFilterButton(kind);
+  searchFilters.page = 1;
+  loadBrowse();
+}
+
+function populateFilterOptions() {
+  ['genres', 'demographics', 'themes'].forEach(kind => {
+    renderMultiFilterOptions(kind);
+  });
 }
 
 async function loadTags(force = false) {
-  const grid = document.getElementById('genre-grid');
-  if (!grid || (!force && grid.dataset.loaded)) return;
-  const tags = await api.get('/api/tags').catch(() => []);
-  if (!Array.isArray(tags) || !tags.length) return;
-  genreTags = tags;
-  grid.dataset.loaded = 'true';
-  const section = document.getElementById('browse-section');
-  if (section) section.hidden = false;
-  renderGenreGrid();
-  populateFilterGenres();
+  if (tagsLoading) return;
+  if (tagsLoaded && !force) {
+    populateFilterOptions();
+    return;
+  }
+  tagsLoading = true;
+  const tags = await api.get('/api/tags').catch(() => null);
+  tagsLoading = false;
+  if (Array.isArray(tags) && tags.length) {
+    genreTags = tags;
+    tagsLoaded = true;
+  } else if (!genreTags.length) {
+    genreTags = FALLBACK_TAGS;
+  }
+  refreshUnsupportedTagNames();
+  pruneUnsupportedSelections();
+  populateFilterOptions();
 }
+
+function syncRatingOptions() {
+  const sel = document.getElementById('sf-rating');
+  if (!sel) return;
+  const allOpt = sel.querySelector('option[value="all"]');
+  const adult = showAdultContent();
+  if (allOpt) allOpt.disabled = !adult;
+  if (!adult && searchFilters.rating === 'all') searchFilters.rating = 'safe';
+  sel.value = searchFilters.rating;
+}
+
+function pruneAdultTagSelections() {
+  if (showAdultContent() || !genreTags.length) return false;
+  const adultNames = new Set(
+    genreTags
+      .filter(t => t && ADULT_GENRE_IDS.has(Number(t.id)))
+      .map(t => String(t.name || '').trim())
+      .filter(Boolean)
+  );
+  if (!adultNames.size) return false;
+  let changed = false;
+  ['genres', 'demographics', 'themes'].forEach(kind => {
+    const before = searchFilters[kind].length;
+    searchFilters[kind] = searchFilters[kind].filter(name => !adultNames.has(name));
+    if (before !== searchFilters[kind].length) changed = true;
+  });
+  return changed;
+}
+
+// Settings > Mature content changes what the Search tab may show. Rebuild the
+// filter options and re-filter open results when the user returns to Search.
+window.__syncSearchContent = function syncSearchContent() {
+  const prevRating = searchFilters.rating;
+  syncRatingOptions();
+  const removed = pruneAdultTagSelections();
+  populateFilterOptions();
+  const ratingChanged = prevRating !== searchFilters.rating;
+  if ((ratingChanged || removed) && browseLoaded) {
+    searchFilters.page = 1;
+    loadBrowse();
+  }
+};
 
 //  Advanced filters + results 
 
@@ -749,14 +878,24 @@ function syncSearchFilterControls() {
     const el = document.getElementById(id);
     if (el) el.value = value == null ? '' : value;
   };
+  syncRatingOptions();
   set('sf-sort', searchFilters.sort);
+  set('sf-rating', searchFilters.rating);
   set('sf-format', searchFilters.format);
-  set('sf-genre', searchFilters.genre);
   set('sf-status', searchFilters.status);
   set('sf-min-ep', searchFilters.minEp);
   set('sf-max-ep', searchFilters.maxEp);
   set('sf-year-from', searchFilters.yearFrom);
   set('sf-year-to', searchFilters.yearTo);
+  set('sf-season', searchFilters.season);
+  ['genres', 'demographics', 'themes'].forEach(kind => updateMultiFilterButton(kind));
+  const panel = document.getElementById('search-filters');
+  if (panel) panel.hidden = !searchFiltersOpen;
+  const btn = document.getElementById('search-adv-toggle');
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(searchFiltersOpen));
+    btn.classList.toggle('is-open', searchFiltersOpen);
+  }
 }
 
 function readSearchFilterControls() {
@@ -764,33 +903,59 @@ function readSearchFilterControls() {
     const el = document.getElementById(id);
     return el ? String(el.value || '') : '';
   };
-  searchFilters.sort = get('sf-sort') || 'match';
+  searchFilters.sort = get('sf-sort') || 'relevance';
+  searchFilters.rating = showAdultContent() ? (get('sf-rating') || 'safe') : 'safe';
   searchFilters.format = get('sf-format') || 'any';
-  searchFilters.genre = get('sf-genre') || 'any';
   searchFilters.status = get('sf-status') || 'any';
   searchFilters.minEp = get('sf-min-ep').trim();
   searchFilters.maxEp = get('sf-max-ep').trim();
   searchFilters.yearFrom = get('sf-year-from').trim();
   searchFilters.yearTo = get('sf-year-to').trim();
+  searchFilters.season = get('sf-season') || 'any';
 }
 
 function hasActiveSearchFilters() {
-  return Object.keys(DEFAULT_SEARCH_FILTERS).some(key => searchFilters[key] !== DEFAULT_SEARCH_FILTERS[key]);
+  const d = DEFAULT_SEARCH_FILTERS;
+  return (
+    searchFilters.sort !== d.sort ||
+    searchFilters.rating !== d.rating ||
+    searchFilters.format !== d.format ||
+    searchFilters.status !== d.status ||
+    searchFilters.minEp !== d.minEp ||
+    searchFilters.maxEp !== d.maxEp ||
+    searchFilters.yearFrom !== d.yearFrom ||
+    searchFilters.yearTo !== d.yearTo ||
+    searchFilters.season !== d.season ||
+    searchFilters.genres.length > 0 ||
+    searchFilters.demographics.length > 0 ||
+    searchFilters.themes.length > 0
+  );
 }
 
+window.__hasActiveSearchState = function hasActiveSearchState() {
+  return !!(
+    (searchInput && searchInput.value.trim()) ||
+    hasActiveSearchFilters() ||
+    searchFilters.page > 1
+  );
+};
+
 function setSearchFiltersOpen(open) {
-  searchFilterOpen = !!open;
+  searchFiltersOpen = !!open;
   const panel = document.getElementById('search-filters');
-  if (panel) panel.hidden = !searchFilterOpen;
+  if (panel) panel.hidden = !searchFiltersOpen;
   const btn = document.getElementById('search-adv-toggle');
   if (btn) {
-    btn.setAttribute('aria-expanded', String(searchFilterOpen));
-    btn.classList.toggle('is-open', searchFilterOpen);
+    btn.setAttribute('aria-expanded', String(searchFiltersOpen));
+    btn.classList.toggle('is-open', searchFiltersOpen);
   }
 }
 
 function toggleSearchFilters() {
-  setSearchFiltersOpen(!searchFilterOpen);
+  setSearchFiltersOpen(!searchFiltersOpen);
+  try {
+    window.localStorage.setItem('elsnime_search_filters_open', searchFiltersOpen ? '1' : '0');
+  } catch (_) {}
 }
 
 function onSearchFilterChange(event) {
@@ -798,71 +963,67 @@ function onSearchFilterChange(event) {
   clearTimeout(searchFilterTimer);
   const target = event && event.target;
   if (target && target.tagName === 'SELECT') {
-    applySearchFiltersAndRender();
+    searchFilters.page = 1;
+    loadBrowse();
   } else {
-    searchFilterTimer = setTimeout(applySearchFiltersAndRender, 180);
+    searchFilterTimer = setTimeout(() => {
+      searchFilters.page = 1;
+      loadBrowse();
+    }, 220);
   }
 }
 
 function resetSearchFilters() {
   clearTimeout(searchFilterTimer);
-  searchFilters = { ...DEFAULT_SEARCH_FILTERS };
+  const q = searchInput ? searchInput.value.trim() : '';
+  // Filter reset keeps the text query, like resetting filters on a search page.
+  searchFilters = cloneSearchFilters(DEFAULT_SEARCH_FILTERS);
+  if (q) searchInput.value = q;
+  updateSearchClear();
   syncSearchFilterControls();
-  applySearchFiltersAndRender();
+  loadBrowse();
 }
 
-function filterAndSortSearchResults(base) {
-  let list = base.slice();
-  const f = searchFilters;
-  if (f.format !== 'any') {
-    list = list.filter(r => {
-      const al = r.anilist || {};
-      return formatCategory(al.format || r.format || r.type || '') === f.format;
-    });
-  }
-  if (f.status !== 'any') {
-    list = list.filter(r => {
-      const al = r.anilist || {};
-      return statusCategory(al.status || r.status || '') === f.status;
-    });
-  }
-  if (f.genre !== 'any') {
-    const wanted = f.genre.toLowerCase();
-    list = list.filter(r => cardGenres(r).some(n => n.toLowerCase() === wanted));
-  }
-  const minEp = parseInt(f.minEp, 10);
-  if (Number.isFinite(minEp) && minEp > 0) list = list.filter(r => episodesOf(r) >= minEp);
-  const maxEp = parseInt(f.maxEp, 10);
-  if (Number.isFinite(maxEp) && maxEp > 0) list = list.filter(r => episodesOf(r) > 0 && episodesOf(r) <= maxEp);
-  const fromYear = parseInt(f.yearFrom, 10);
-  if (Number.isFinite(fromYear) && fromYear > 0) list = list.filter(r => yearOf(r) >= fromYear);
-  const toYear = parseInt(f.yearTo, 10);
-  if (Number.isFinite(toYear) && toYear > 0) list = list.filter(r => yearOf(r) > 0 && yearOf(r) <= toYear);
+function readPositiveInt(value) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
-  switch (f.sort) {
-    case 'score':
-      list.sort((a, b) => scoreOf(b) - scoreOf(a));
-      break;
-    case 'newest':
-      list.sort((a, b) => yearOf(b) - yearOf(a));
-      break;
-    case 'oldest':
-      list.sort((a, b) => {
-        const ya = yearOf(a) || Infinity;
-        const yb = yearOf(b) || Infinity;
-        return ya - yb;
-      });
-      break;
-    case 'title':
-      list.sort((a, b) => searchCardTitle(a).localeCompare(searchCardTitle(b), undefined, { sensitivity: 'base' }));
-      break;
-    case 'episodes':
-      list.sort((a, b) => episodesOf(b) - episodesOf(a));
-      break;
-    default:
-      break;
-  }
-  return list;
+function hasInvalidFilterRange() {
+  const minEp = readPositiveInt(searchFilters.minEp);
+  const maxEp = readPositiveInt(searchFilters.maxEp);
+  if (minEp && maxEp && minEp > maxEp) return true;
+  const fromYear = readPositiveInt(searchFilters.yearFrom);
+  const toYear = readPositiveInt(searchFilters.yearTo);
+  if (fromYear && toYear && fromYear > toYear) return true;
+  return false;
+}
+
+function buildBrowsePath() {
+  const parts = [];
+  const add = (key, value) => {
+    if (value === '' || value == null) return;
+    parts.push(key + '=' + encodeURIComponent(String(value)));
+  };
+  const q = searchInput ? searchInput.value.trim() : '';
+  const selected = searchFilters.genres.concat(searchFilters.demographics, searchFilters.themes);
+  if (q) add('q', q);
+  if (selected.length) add('tags', selected.join(','));
+  if (searchFilters.format !== 'any') add('format', searchFilters.format);
+  if (searchFilters.status !== 'any') add('status', searchFilters.status);
+  const minEp = readPositiveInt(searchFilters.minEp);
+  const maxEp = readPositiveInt(searchFilters.maxEp);
+  const fromYear = readPositiveInt(searchFilters.yearFrom);
+  const toYear = readPositiveInt(searchFilters.yearTo);
+  if (minEp) add('min_ep', minEp);
+  if (maxEp) add('max_ep', maxEp);
+  if (fromYear) add('year_from', fromYear);
+  if (toYear) add('year_to', toYear);
+  if (searchFilters.season !== 'any') add('season', searchFilters.season);
+  add('sort', searchFilters.sort);
+  add('page', searchFilters.page);
+  if (searchFilters.rating === 'all' && showAdultContent()) add('adult', 'on');
+  return '/api/browse?' + parts.join('&');
 }
 
 function searchRowHTML(r, highlight) {
@@ -929,7 +1090,7 @@ function setSearchViewMode(mode) {
   searchViewMode = mode === 'grid' ? 'grid' : 'list';
   try { window.localStorage.setItem('elsnime_search_view', searchViewMode); } catch (_) {}
   updateSearchViewToggle();
-  if (searchMode === 'results' && searchRawResults.length) applySearchFiltersAndRender();
+  if (browseLoaded) renderSearchResults();
 }
 
 function setResultsNote(text, show) {
@@ -955,6 +1116,8 @@ function renderSearchFailure(message) {
   if (!el) return;
   const count = document.getElementById('results-count');
   if (count) count.textContent = '0 items';
+  const pager = document.getElementById('search-pager');
+  if (pager) { pager.hidden = true; pager.innerHTML = ''; }
   updateSearchViewToggle();
   const text = escapeHTML(message || 'network request failed');
   el.innerHTML =
@@ -964,141 +1127,226 @@ function renderSearchFailure(message) {
 }
 
 function retrySearch() {
-  if (currentSearchTag) {
-    doSearch('', currentSearchTag, { keepFilters: true, force: true });
-  } else if (currentSearchQuery) {
-    doSearch(currentSearchQuery, '', { keepFilters: true, force: true });
-  }
+  loadBrowse();
 }
 
-function applySearchFiltersAndRender() {
-  const el = document.getElementById('search-results');
+function renderSearchPager() {
+  const el = document.getElementById('search-pager');
   if (!el) return;
-  updateSearchViewToggle();
-  // Keep the loading skeleton and "Searching…" count while the request is
-  // in flight (e.g. a filter change before the first results arrive).
-  if (searchLoading && !searchRawResults.length) return;
-  const count = document.getElementById('results-count');
-  const base = filterAdultItems(searchRawResults);
-  const visible = filterAndSortSearchResults(base);
-  if (count) count.textContent = `${visible.length.toLocaleString()} ${visible.length === 1 ? 'item' : 'items'}`;
-
-  if (!searchRawResults.length) {
-    renderSearchEmpty('No results found.', 'Try a different spelling, or browse by genre below.', 'Clear search', 'clearAllFilters()');
+  const last = Math.max(1, browseLastPage);
+  if (!browseResults.length || last <= 1) {
+    el.hidden = true;
+    el.innerHTML = '';
     return;
   }
-  if (!visible.length) {
-    if (hasActiveSearchFilters()) {
+  const cur = Math.min(last, Math.max(1, searchFilters.page));
+  let start = Math.max(1, cur - 3);
+  let end = Math.min(last, start + 6);
+  start = Math.max(1, end - 6);
+  let html = `<button type="button" class="npager__btn" onclick="goToSearchPage(${cur - 1})" aria-label="Previous page"${cur <= 1 ? ' disabled' : ''}>‹</button>`;
+  for (let p = start; p <= end; p++) {
+    html += `<button type="button" class="npager__num${p === cur ? ' is-active' : ''}" onclick="goToSearchPage(${p})"${p === cur ? ' aria-current="page"' : ''}>${p}</button>`;
+  }
+  html += `<button type="button" class="npager__btn" onclick="goToSearchPage(${cur + 1})" aria-label="Next page"${(!browseHasNext && cur >= last) ? ' disabled' : ''}>›</button>`;
+  el.innerHTML = html;
+  el.hidden = false;
+}
+
+function goToSearchPage(page) {
+  const last = Math.max(1, browseLastPage);
+  const next = Math.min(last, Math.max(1, Number(page) || 1));
+  if (next === searchFilters.page) return;
+  searchFilters.page = next;
+  const main = document.getElementById('main');
+  if (main) main.scrollTop = 0;
+  loadBrowse();
+}
+
+function renderSearchResults() {
+  updateSearchViewToggle();
+  const count = document.getElementById('results-count');
+  if (count) count.textContent = `${browseTotal.toLocaleString()} ${browseTotal === 1 ? 'item' : 'items'}`;
+  const el = document.getElementById('search-results');
+  if (!el) return;
+  if (!browseResults.length) {
+    const filtersActive = hasActiveSearchFilters() || searchFilters.page > 1;
+    const query = searchInput ? searchInput.value.trim() : '';
+    if (filtersActive) {
       renderSearchEmpty('No results match these filters.', 'Try removing a filter or resetting them.', 'Reset filters', 'resetSearchFilters()');
+    } else if (query) {
+      renderSearchEmpty('No results found.', 'Try a different spelling or search term.', 'Clear search', 'clearAllFilters()');
     } else {
-      renderSearchEmpty('No results found.', 'Try a different spelling, or browse by genre below.', 'Clear search', 'clearAllFilters()');
+      renderSearchEmpty('No results found.', 'Try changing the filters or search another title.', 'Reset filters', 'resetSearchFilters()');
     }
     return;
   }
-  const highlight = currentSearchTag ? '' : currentSearchQuery;
+  const highlight = searchInput ? searchInput.value.trim() : '';
   if (searchViewMode === 'grid') {
-    el.innerHTML = animeGridHTML(visible, '', highlight);
+    el.innerHTML = animeGridHTML(browseResults, '', highlight);
   } else {
-    el.innerHTML = '<div class="search-list">' + visible.map(r => searchRowHTML(r, highlight)).join('') + '</div>';
+    el.innerHTML = '<div class="search-list">' + browseResults.map(r => searchRowHTML(r, highlight)).join('') + '</div>';
   }
 }
 
-async function doSearch(q, tag = '', opts = {}) {
-  q = String(q == null ? '' : q).trim();
-  tag = String(tag == null ? '' : tag).trim();
-  if (!q && !tag) return;
-  clearTimeout(searchTimer);
-  clearTimeout(searchFilterTimer);
-  closeSearchPop();
-  const seq = ++searchSeq;
-  searchLoading = true;
-  searchMode = 'results';
-  currentSearchQuery = q;
-  currentSearchTag = tag;
-  if (!tag) document.querySelectorAll('.chip.active').forEach(chip => chip.classList.remove('active'));
-  if (!opts.keepFilters) {
-    searchFilters = { ...DEFAULT_SEARCH_FILTERS };
-    syncSearchFilterControls();
-    setSearchFiltersOpen(false);
+function matchesLocalFilters(r) {
+  const al = r && r.anilist ? r.anilist : {};
+  if (searchFilters.format !== 'any' && formatCategory(al.format || r.format || r.type || '') !== searchFilters.format) return false;
+  if (searchFilters.status !== 'any' && statusCategory(al.status || r.status || '') !== statusFilterKey(searchFilters.status)) return false;
+  if (searchFilters.season !== 'any' && String(al.season || '').toUpperCase() !== searchFilters.season) return false;
+  const minEp = readPositiveInt(searchFilters.minEp);
+  const maxEp = readPositiveInt(searchFilters.maxEp);
+  if (minEp && episodesOf(r) && episodesOf(r) < minEp) return false;
+  if (maxEp && (!episodesOf(r) || episodesOf(r) > maxEp)) return false;
+  const fromYear = readPositiveInt(searchFilters.yearFrom);
+  const toYear = readPositiveInt(searchFilters.yearTo);
+  if (fromYear && yearOf(r) && yearOf(r) < fromYear) return false;
+  if (toYear && (!yearOf(r) || yearOf(r) > toYear)) return false;
+  const selected = searchFilters.genres.concat(searchFilters.demographics, searchFilters.themes).map(anilistTagAlias);
+  if (selected.length) {
+    const tags = cardGenres(r).map(v => v.toLowerCase());
+    if (!selected.every(name => tags.includes(String(name).toLowerCase()))) return false;
   }
-  if (searchInput) searchInput.value = tag ? '' : q;
-  updateSearchClear();
-  showSearchResultsView(true);
-  renderActiveFilter();
-  setResultsNote('', false);
-  searchRawResults = [];
-  const resultsEl = document.getElementById('search-results');
-  if (resultsEl) {
-    resultsEl.innerHTML =
-      '<div class="section-title searching"><span class="searching-dot"></span>Searching…</div>' +
-      searchSkeletonHTML();
-  }
-  const count = document.getElementById('results-count');
-  if (count) count.textContent = 'Searching…';
-  updateSearchViewToggle();
+  return true;
+}
 
-  const data = await fetchSearchData(q, tag, {
-    force: !!opts.force,
-    isCurrent: () => seq === searchSeq,
-    onLocal: local => {
-      if (seq !== searchSeq) return;
-      searchRawResults = local;
-      applySearchFiltersAndRender();
-    },
-  });
-  if (seq !== searchSeq) return;
-  searchLoading = false;
-  searchRawResults = data.results;
-  // Only record queries that actually matched something.
-  if (q && data.results.length) addRecentSearch(q);
-  if (data.failed && !data.results.length) {
-    renderSearchFailure(data.error);
+function sortLocalResults(list) {
+  const out = list.slice();
+  switch (searchFilters.sort) {
+    case 'score':
+      out.sort((a, b) => scoreOf(b) - scoreOf(a));
+      break;
+    case 'newest':
+      out.sort((a, b) => yearOf(b) - yearOf(a));
+      break;
+    case 'oldest':
+      out.sort((a, b) => (yearOf(a) || Infinity) - (yearOf(b) || Infinity));
+      break;
+    case 'title':
+      out.sort((a, b) => searchCardTitle(a).localeCompare(searchCardTitle(b), undefined, { sensitivity: 'base' }));
+      break;
+    case 'title_desc':
+      out.sort((a, b) => searchCardTitle(b).localeCompare(searchCardTitle(a), undefined, { sensitivity: 'base' }));
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+async function loadBrowse() {
+  clearTimeout(queryReloadTimer);
+  queryReloadTimer = null;
+  const seq = ++browseSeq;
+  browseLoaded = true;
+  const count = document.getElementById('results-count');
+  const el = document.getElementById('search-results');
+  const pager = document.getElementById('search-pager');
+  if (pager) { pager.hidden = true; pager.innerHTML = ''; }
+  setResultsNote('', false);
+  updateSearchViewToggle();
+  if (hasInvalidFilterRange()) {
+    browseResults = [];
+    browseTotal = 0;
+    browseLastPage = 1;
+    browseHasNext = false;
+    renderSearchResults();
+    renderSearchPager();
     return;
   }
-  setResultsNote(data.failed && data.hasLocal ? 'Saved results only — the network search failed.' : '', !!(data.failed && data.hasLocal));
-  applySearchFiltersAndRender();
+  if (count) count.textContent = 'Searching…';
+  if (el) el.innerHTML = '<div class="section-title searching"><span class="searching-dot"></span>Searching…</div>' + searchSkeletonHTML();
+  const path = buildBrowsePath();
+  const data = await api.get(path).catch(() => null);
+  if (seq !== browseSeq) return;
+  if (!data || data.error || !Array.isArray(data.results)) {
+    const q = searchInput ? searchInput.value.trim() : '';
+    let local = null;
+    if (q) {
+      local = await api.get('/api/search/local?q=' + encodeURIComponent(q) + '&limit=40').catch(() => null);
+      if (seq !== browseSeq) return;
+    }
+    if (Array.isArray(local) && local.length) {
+      const filtered = sortLocalResults(filterAdultItems(local).filter(matchesLocalFilters));
+      browseResults = filtered;
+      browseTotal = filtered.length;
+      browseLastPage = 1;
+      browseHasNext = false;
+      setResultsNote('Saved results only — the network search failed.', true);
+      renderSearchResults();
+      renderSearchPager();
+      return;
+    }
+    renderSearchFailure(data && data.error ? String(data.error) : 'network request failed');
+    return;
+  }
+  browseResults = filterAdultItems(data.results);
+  browseTotal = Number(data.total) || browseResults.length;
+  browseLastPage = Math.max(searchFilters.page, Number(data.lastPage) || Math.max(1, Math.ceil(browseTotal / (Number(data.perPage) || 24))));
+  browseHasNext = !!data.hasNext;
+  if (searchInput && searchInput.value.trim() && browseResults.length) {
+    addRecentSearch(searchInput.value.trim());
+  }
+  renderSearchResults();
+  renderSearchPager();
+}
+
+function feelingLucky() {
+  if (!browseResults.length) {
+    showToast('No results to pick', 'info');
+    return;
+  }
+  const pick = browseResults[Math.floor(Math.random() * browseResults.length)];
+  openSearchCard(pick);
 }
 
 //  Wiring 
 
-function bindGenreChip(chip) {
-  chip.addEventListener('click', () => {
-    const genre = chip.dataset.genre;
-    const wasActive = chip.classList.contains('active');
-    document.querySelectorAll('.chip.active').forEach(active => active.classList.remove('active'));
-    if (wasActive) {
-      clearGenreFilter();
-      return;
-    }
-    chip.classList.add('active');
-    clearTimeout(searchTimer);
-    closeSearchPop();
-    if (searchInput) searchInput.value = '';
-    updateSearchClear();
-    renderActiveFilter();
-    const trending = document.getElementById('trending-section');
-    if (trending) trending.style.display = 'none';
-    doSearch('', genre, { keepFilters: false });
-  });
-}
+window.__ensureSearchResults = function ensureSearchResults() {
+  if (!browseLoaded) loadBrowse();
+};
 
-// Wire the search box, suggestions, filter controls and genre chips. Runs from
-// boot() once the UI partials are injected, so the elements exist.
+window.__refreshSearch = async function refreshSearch() {
+  searchCache.clear();
+  clearTimeout(searchTimer);
+  clearTimeout(queryReloadTimer);
+  clearTimeout(searchFilterTimer);
+  searchPopSeq++;
+  closeSearchPop();
+  await loadTags(true);
+  await loadBrowse();
+};
+
+window.__closeSearchFilterPopover = function closeSearchFilterPopover() {
+  if (!document.querySelector('.fdrop.is-open')) return false;
+  closeAllFilterPopovers();
+  return true;
+};
+
 window.__initSearch = function initSearch() {
   searchInput = document.getElementById('search-input');
   if (!searchInput) return;
-  updateSearchViewToggle();
+  try {
+    if (window.localStorage.getItem('elsnime_search_filters_open') === '0') searchFiltersOpen = false;
+  } catch (_) {}
   syncSearchFilterControls();
+  updateSearchViewToggle();
   renderRecentSearches();
+  populateFilterOptions();
 
   searchInput.addEventListener('input', e => {
     clearTimeout(searchTimer);
     updateSearchClear();
     const q = e.target.value.trim();
     if (!q) {
-      if (searchMode === 'results' || activeGenreChip()) resetSearchToTrending();
-      else searchPopSeq++;
+      searchPopSeq++;
       showRecentSearchPop();
+      clearTimeout(queryReloadTimer);
+      queryReloadTimer = setTimeout(() => {
+        if (!searchInput.value.trim()) {
+          searchFilters.page = 1;
+          loadBrowse();
+        }
+      }, 350);
       return;
     }
     searchPopOpen = true;
@@ -1123,8 +1371,10 @@ window.__initSearch = function initSearch() {
     if (e.key === 'Enter') {
       e.preventDefault();
       clearTimeout(searchTimer);
-      const q = e.target.value.trim();
-      if (q) doSearch(q, '', { keepFilters: false });
+      clearTimeout(queryReloadTimer);
+      closeSearchPop();
+      searchFilters.page = 1;
+      loadBrowse();
     } else if (e.key === 'Escape' && isSearchPopOpen()) {
       closeSearchPop();
       e.stopPropagation();
@@ -1132,10 +1382,11 @@ window.__initSearch = function initSearch() {
   });
 
   document.addEventListener('pointerdown', e => {
-    if (!searchPopOpen) return;
-    const shell = document.getElementById('search-shell');
-    if (shell && !shell.contains(e.target)) closeSearchPop();
+    if (searchPopOpen) {
+      const shell = document.getElementById('search-shell');
+      if (shell && !shell.contains(e.target)) closeSearchPop();
+    }
+    const openWrap = document.querySelector('.fdrop.is-open');
+    if (openWrap && !openWrap.contains(e.target)) closeAllFilterPopovers();
   });
-
-  document.querySelectorAll('.chip').forEach(bindGenreChip);
 };

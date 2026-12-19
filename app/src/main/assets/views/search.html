@@ -1,4 +1,4 @@
-<!-- Search: comix-style instant search popup + results/browse -->
+<!-- Search: comix-style full search popup, filter grid, results and paging -->
 <div class="view active" id="view-search">
 	<div id="search-top" class="search-top">
 		<div id="search-shell" class="search-shell">
@@ -22,8 +22,8 @@
 					id="search-browse"
 					type="button"
 					class="search-browse-btn"
-					title="Browse popular anime and genres"
-					onclick="resetSearchToTrending()"
+					title="Reset search and browse all anime"
+					onclick="clearAllFilters()"
 				>
 					Browse
 				</button>
@@ -46,11 +46,10 @@
 		<button
 			type="button"
 			id="search-adv-toggle"
-			class="filter-adv-toggle"
-			aria-expanded="false"
+			class="filter-adv-toggle is-open"
+			aria-expanded="true"
 			aria-controls="search-filters"
 			onclick="toggleSearchFilters()"
-			hidden
 		>
 			<svg viewBox="0 0 24 24" aria-hidden="true">
 				<line x1="4" y1="6" x2="20" y2="6"></line>
@@ -61,126 +60,196 @@
 		</button>
 	</div>
 
-	<!-- Default browse view: genre cards + popular rail -->
-	<div id="search-browse-view">
-		<div id="browse-section" class="browse-section" hidden>
-			<div class="section-head">
-				<div class="section-title">Browse by genre</div>
-				<button type="button" class="see-all" id="browse-toggle" onclick="toggleGenreBrowse()">Show all</button>
+	<!-- Full filter grid, like comix browse -->
+	<div id="search-filters" class="search-filters">
+		<div class="filter-grid">
+			<div class="fdrop">
+				<label class="fdrop-label" for="sf-sort">Sort by</label>
+				<select id="sf-sort" class="fdrop-select" onchange="onSearchFilterChange(event)">
+					<option value="relevance">Best match</option>
+					<option value="popularity">Most popular</option>
+					<option value="trending">Trending now</option>
+					<option value="updated">Latest update</option>
+					<option value="newest">Newest year</option>
+					<option value="oldest">Oldest year</option>
+					<option value="score">Highest rated</option>
+					<option value="favorites">Most favorited</option>
+					<option value="title">Title (A–Z)</option>
+					<option value="title_desc">Title (Z–A)</option>
+				</select>
 			</div>
-			<div class="genre-grid" id="genre-grid" aria-label="Anime genres"></div>
-		</div>
-		<div id="trending-section"></div>
-	</div>
-
-	<!-- Search results view: advanced filters, count + view toggle, list/grid -->
-	<div id="search-results-view" class="search-results-view" hidden>
-		<div id="search-filters" class="search-filters" hidden>
-			<div class="filter-grid">
-				<div class="fdrop">
-					<label class="fdrop-label" for="sf-sort">Sort by</label>
-					<select id="sf-sort" class="fdrop-select" onchange="onSearchFilterChange(event)">
-						<option value="match">Best match</option>
-						<option value="score">Highest rated</option>
-						<option value="newest">Newest year</option>
-						<option value="oldest">Oldest year</option>
-						<option value="title">Title (A–Z)</option>
-						<option value="episodes">Most episodes</option>
-					</select>
-				</div>
-				<div class="fdrop">
-					<label class="fdrop-label" for="sf-format">Format</label>
-					<select id="sf-format" class="fdrop-select" onchange="onSearchFilterChange(event)">
-						<option value="any">Any</option>
-						<option value="TV">TV</option>
-						<option value="MOVIE">Movie</option>
-						<option value="OVA">OVA</option>
-						<option value="ONA">ONA</option>
-						<option value="SPECIAL">Special</option>
-					</select>
-				</div>
-				<div class="fdrop">
-					<label class="fdrop-label" for="sf-genre">Genres</label>
-					<select id="sf-genre" class="fdrop-select" onchange="onSearchFilterChange(event)">
-						<option value="any">Any</option>
-					</select>
-				</div>
-				<div class="fdrop">
-					<label class="fdrop-label" for="sf-status">Release status</label>
-					<select id="sf-status" class="fdrop-select" onchange="onSearchFilterChange(event)">
-						<option value="any">Any</option>
-						<option value="releasing">Releasing</option>
-						<option value="finished">Finished</option>
-						<option value="upcoming">Upcoming</option>
-						<option value="hiatus">Hiatus</option>
-						<option value="cancelled">Cancelled</option>
-					</select>
-				</div>
-				<div class="fdrop">
-					<label class="fdrop-label" for="sf-min-ep">Episodes</label>
-					<div class="fdrop-range">
-						<input id="sf-min-ep" class="fdrop-num" placeholder="Min" type="number" min="0" inputmode="numeric" oninput="onSearchFilterChange(event)" />
-						<span class="fdrop-range-sep" aria-hidden="true">–</span>
-						<input id="sf-max-ep" class="fdrop-num" placeholder="Max" type="number" min="0" inputmode="numeric" oninput="onSearchFilterChange(event)" />
-					</div>
-				</div>
-				<div class="fdrop">
-					<label class="fdrop-label" for="sf-year-from">Release year</label>
-					<div class="fdrop-range">
-						<input id="sf-year-from" class="fdrop-num" placeholder="From" type="number" inputmode="numeric" oninput="onSearchFilterChange(event)" />
-						<span class="fdrop-range-sep" aria-hidden="true">–</span>
-						<input id="sf-year-to" class="fdrop-num" placeholder="To" type="number" inputmode="numeric" oninput="onSearchFilterChange(event)" />
-					</div>
-				</div>
-				<div class="filter-actions">
-					<button type="button" class="filter-action" onclick="resetSearchFilters()">Reset filters</button>
-				</div>
+			<div class="fdrop">
+				<label class="fdrop-label" for="sf-rating">Content rating</label>
+				<select id="sf-rating" class="fdrop-select" onchange="onSearchFilterChange(event)">
+					<option value="safe">Safe</option>
+					<option value="all" disabled>Safe + 18+</option>
+				</select>
 			</div>
-		</div>
-
-		<div id="active-filter" class="active-filter" hidden></div>
-		<div id="search-results-note" class="search-note" hidden></div>
-
-		<div class="list-toolbar">
-			<div id="results-count" class="list-count">0 items</div>
-			<div class="view-toggle" role="group" aria-label="View mode">
+			<div class="fdrop">
+				<label class="fdrop-label" for="sf-format">Types</label>
+				<select id="sf-format" class="fdrop-select" onchange="onSearchFilterChange(event)">
+					<option value="any">Any</option>
+					<option value="TV">TV</option>
+					<option value="TV_SHORT">TV Short</option>
+					<option value="MOVIE">Movie</option>
+					<option value="OVA">OVA</option>
+					<option value="ONA">ONA</option>
+					<option value="SPECIAL">Special</option>
+					<option value="MUSIC">Music</option>
+				</select>
+			</div>
+			<div class="fdrop fdrop--multi" id="fdrop-genres">
+				<label class="fdrop-label" id="sf-genres-label">Genres</label>
 				<button
 					type="button"
-					id="search-view-list"
-					class="view-toggle-btn is-active"
-					aria-label="List view"
-					aria-pressed="true"
-					title="List view"
-					onclick="setSearchViewMode('list')"
+					class="fdrop-btn"
+					id="sf-genres-btn"
+					aria-labelledby="sf-genres-label sf-genres-value"
+					aria-haspopup="listbox"
+					aria-expanded="false"
+					onclick="toggleFilterPopover('genres')"
 				>
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<line x1="8" y1="6" x2="21" y2="6"></line>
-						<line x1="8" y1="12" x2="21" y2="12"></line>
-						<line x1="8" y1="18" x2="21" y2="18"></line>
-						<line x1="3" y1="6" x2="3.01" y2="6"></line>
-						<line x1="3" y1="12" x2="3.01" y2="12"></line>
-						<line x1="3" y1="18" x2="3.01" y2="18"></line>
-					</svg>
+					<span class="fdrop-value" id="sf-genres-value">Any</span>
+					<span class="fdrop-badge" id="sf-genres-badge" hidden>0</span>
+					<svg class="fdrop-caret" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
 				</button>
+				<div class="fdrop-pop" id="sf-genres-pop" hidden>
+					<div class="fdrop-search">
+						<input type="search" id="sf-genres-search" placeholder="Search genres..." aria-label="Search genres" oninput="filterMultiOptions('genres', this.value)" />
+					</div>
+					<div class="fdrop-list" id="sf-genres-list" role="listbox" aria-multiselectable="true" aria-label="Genres"></div>
+				</div>
+			</div>
+			<div class="fdrop fdrop--multi" id="fdrop-demographics">
+				<label class="fdrop-label" id="sf-demographics-label">Demographic</label>
 				<button
 					type="button"
-					id="search-view-grid"
-					class="view-toggle-btn"
-					aria-label="Grid view"
-					aria-pressed="false"
-					title="Grid view"
-					onclick="setSearchViewMode('grid')"
+					class="fdrop-btn"
+					id="sf-demographics-btn"
+					aria-labelledby="sf-demographics-label sf-demographics-value"
+					aria-haspopup="listbox"
+					aria-expanded="false"
+					onclick="toggleFilterPopover('demographics')"
 				>
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<rect x="3" y="3" width="7" height="7"></rect>
-						<rect x="14" y="3" width="7" height="7"></rect>
-						<rect x="3" y="14" width="7" height="7"></rect>
-						<rect x="14" y="14" width="7" height="7"></rect>
-					</svg>
+					<span class="fdrop-value" id="sf-demographics-value">Any</span>
+					<span class="fdrop-badge" id="sf-demographics-badge" hidden>0</span>
+					<svg class="fdrop-caret" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
 				</button>
+				<div class="fdrop-pop" id="sf-demographics-pop" hidden>
+					<div class="fdrop-search">
+						<input type="search" id="sf-demographics-search" placeholder="Search demographics..." aria-label="Search demographics" oninput="filterMultiOptions('demographics', this.value)" />
+					</div>
+					<div class="fdrop-list" id="sf-demographics-list" role="listbox" aria-multiselectable="true" aria-label="Demographics"></div>
+				</div>
+			</div>
+			<div class="fdrop">
+				<label class="fdrop-label" for="sf-status">Release status</label>
+				<select id="sf-status" class="fdrop-select" onchange="onSearchFilterChange(event)">
+					<option value="any">Any</option>
+					<option value="RELEASING">Releasing</option>
+					<option value="FINISHED">Finished</option>
+					<option value="NOT_YET_RELEASED">Upcoming</option>
+					<option value="HIATUS">On hiatus</option>
+					<option value="CANCELLED">Cancelled</option>
+				</select>
+			</div>
+			<div class="fdrop">
+				<label class="fdrop-label" for="sf-min-ep">Episodes</label>
+				<div class="fdrop-range">
+					<input id="sf-min-ep" class="fdrop-num" placeholder="Min" type="number" min="0" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+					<span class="fdrop-range-sep" aria-hidden="true">–</span>
+					<input id="sf-max-ep" class="fdrop-num" placeholder="Max" type="number" min="0" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+				</div>
+			</div>
+			<div class="fdrop">
+				<label class="fdrop-label" for="sf-year-from">Release year</label>
+				<div class="fdrop-range">
+					<input id="sf-year-from" class="fdrop-num" placeholder="From" type="number" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+					<span class="fdrop-range-sep" aria-hidden="true">–</span>
+					<input id="sf-year-to" class="fdrop-num" placeholder="To" type="number" inputmode="numeric" oninput="onSearchFilterChange(event)" />
+				</div>
+			</div>
+			<div class="fdrop fdrop--multi" id="fdrop-themes">
+				<label class="fdrop-label" id="sf-themes-label">Themes</label>
+				<button
+					type="button"
+					class="fdrop-btn"
+					id="sf-themes-btn"
+					aria-labelledby="sf-themes-label sf-themes-value"
+					aria-haspopup="listbox"
+					aria-expanded="false"
+					onclick="toggleFilterPopover('themes')"
+				>
+					<span class="fdrop-value" id="sf-themes-value">Any</span>
+					<span class="fdrop-badge" id="sf-themes-badge" hidden>0</span>
+					<svg class="fdrop-caret" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+				</button>
+				<div class="fdrop-pop" id="sf-themes-pop" hidden>
+					<div class="fdrop-search">
+						<input type="search" id="sf-themes-search" placeholder="Search themes..." aria-label="Search themes" oninput="filterMultiOptions('themes', this.value)" />
+					</div>
+					<div class="fdrop-list" id="sf-themes-list" role="listbox" aria-multiselectable="true" aria-label="Themes"></div>
+				</div>
+			</div>
+			<div class="fdrop">
+				<label class="fdrop-label" for="sf-season">Season</label>
+				<select id="sf-season" class="fdrop-select" onchange="onSearchFilterChange(event)">
+					<option value="any">Any</option>
+					<option value="WINTER">Winter</option>
+					<option value="SPRING">Spring</option>
+					<option value="SUMMER">Summer</option>
+					<option value="FALL">Fall</option>
+				</select>
+			</div>
+			<div class="filter-actions">
+				<button type="button" class="filter-action" onclick="resetSearchFilters()">Reset filters</button>
+				<button type="button" class="filter-action" onclick="feelingLucky()">I'm feeling lucky</button>
 			</div>
 		</div>
-
-		<div id="search-results"></div>
 	</div>
+
+	<div id="search-results-note" class="search-note" hidden></div>
+
+	<div class="list-toolbar">
+		<div id="results-count" class="list-count">0 items</div>
+		<div class="view-toggle" role="group" aria-label="View mode">
+			<button
+				type="button"
+				id="search-view-list"
+				class="view-toggle-btn is-active"
+				aria-label="List view"
+				aria-pressed="true"
+				title="List view"
+				onclick="setSearchViewMode('list')"
+			>
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<line x1="8" y1="6" x2="21" y2="6"></line>
+					<line x1="8" y1="12" x2="21" y2="12"></line>
+					<line x1="8" y1="18" x2="21" y2="18"></line>
+					<line x1="3" y1="6" x2="3.01" y2="6"></line>
+					<line x1="3" y1="12" x2="3.01" y2="12"></line>
+					<line x1="3" y1="18" x2="3.01" y2="18"></line>
+				</svg>
+			</button>
+			<button
+				type="button"
+				id="search-view-grid"
+				class="view-toggle-btn"
+				aria-label="Grid view"
+				aria-pressed="false"
+				title="Grid view"
+				onclick="setSearchViewMode('grid')"
+			>
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<rect x="3" y="3" width="7" height="7"></rect>
+					<rect x="14" y="3" width="7" height="7"></rect>
+					<rect x="3" y="14" width="7" height="7"></rect>
+					<rect x="14" y="14" width="7" height="7"></rect>
+				</svg>
+			</button>
+		</div>
+	</div>
+
+	<div id="search-results" class="search-results"></div>
+	<nav id="search-pager" class="npager" aria-label="Pagination" hidden></nav>
 </div>

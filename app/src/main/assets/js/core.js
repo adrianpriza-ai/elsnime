@@ -140,7 +140,7 @@ function showView(name) {
   if (name === 'search') {
     if (window.__syncSearchContent) window.__syncSearchContent();
     renderRecentSearches();
-    if (!document.getElementById('search-input').value.trim() && !activeGenreChip()) loadTrending();
+    if (window.__ensureSearchResults) window.__ensureSearchResults();
   }
 }
 
