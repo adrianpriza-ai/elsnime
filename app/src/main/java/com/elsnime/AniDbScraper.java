@@ -19,6 +19,8 @@ public final class AniDbScraper {
     private static final String ANIDB = "https://anidb.to";
     private static final String JIKAN = "https://api.jikan.moe/v4";
     private static final String ANILIST = "https://graphql.anilist.co";
+    // AniList media fields shared by the poster lookups below.
+    private static final String MEDIA_FIELDS = "id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres";
     // Package-visible so the WebView can present the same browser fingerprint
     // the scraper uses (CDN media requests are gated on it).
     static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36";
@@ -557,8 +559,152 @@ public final class AniDbScraper {
     }
 
     private JSONArray enrich(JSONArray input,int limit) throws Exception { JSONArray out=new JSONArray();for(int i=0;i<input.length()&&i<limit;i++){JSONObject item=input.optJSONObject(i);if(item==null)continue;try{item.put("anilist",aniList(item.optString("title")));}catch(Exception ignored){}out.put(item);}return out; }
-    private JSONObject aniList(String title) throws Exception {String q="query($search:String){Media(search:$search,type:ANIME){id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres}}";return postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("search",title))).optJSONObject("data").optJSONObject("Media");}
+    private JSONObject aniList(String title) throws Exception {String q="query($search:String){Media(search:$search,type:ANIME){"+MEDIA_FIELDS+"}}";return postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("search",title))).optJSONObject("data").optJSONObject("Media");}
     private JSONObject jikan(String path) throws Exception{return json(get(JIKAN+path,"https://jikan.moe/","https://jikan.moe"));}
+
+    /** A card with no id can only be found by one title search each, so a
+     *  response runs at most this many of them. Id lookups are batched and are
+     *  not capped. */
+    private static final int TITLE_BUDGET = 12;
+    /** Jikan can be slow, so only the first few failures of a feed reach it. */
+    private static final int MAL_TRIES = 3;
+
+    /** Live providers such as Hianime return only a title, and older cached
+     *  cards can predate a show's AniList entry, so search rows render with no
+     *  poster. Fill the missing covers before the cards leave the app: AniList
+     *  first (by id, then MAL id, then title), then MAL through Jikan. Only
+     *  cards without a cover are looked up, and all the ids of a feed go out in
+     *  one AniList request — a Home line can miss 20 covers, and one round trip
+     *  replaces 20. Every result is cached for a day. */
+    public JSONArray fillCovers(JSONArray cards){
+        if(cards==null||cards.length()==0)return cards;
+        List<JSONObject> pending=new ArrayList<>();
+        List<String> keys=new ArrayList<>(), titles=new ArrayList<>();
+        List<Integer> aniIds=new ArrayList<>(), malIds=new ArrayList<>();
+        for(int i=0;i<cards.length();i++){
+            JSONObject card=cards.optJSONObject(i);
+            if(card==null||hasCover(card))continue;
+            JSONObject al=card.optJSONObject("anilist");
+            String title=card.optString("title",card.optString("raw_title","")).trim();
+            int ani=idValue(al==null?"":al.optString("id",""));
+            int mal=idValue(al==null?"":al.optString("idMal",""));
+            if(ani==0&&mal==0&&title.isEmpty())continue;
+            String key="cover|"+(ani>0?"ani"+ani:mal>0?"mal"+mal:normalize(title));
+            // An empty cached object means "nothing found": applyCover skips it
+            // and the card is not looked up again until the entry expires.
+            JSONObject hit=cachedCover(key);
+            if(hit!=null){try{applyCover(card,hit);}catch(Exception ignored){}continue;}
+            pending.add(card);keys.add(key);titles.add(title);
+            aniIds.add(ani);malIds.add(mal);
+        }
+        if(pending.isEmpty())return cards;
+        Map<Integer,JSONObject> byAni=aniListBatch("id_in","id",aniIds),byMal=aniListBatch("idMal_in","idMal",malIds);
+        int titleTries=0,malTries=0;
+        for(int i=0;i<pending.size();i++){
+            JSONObject card=pending.get(i);
+            String title=titles.get(i);
+            JSONObject media=byAni.get(aniIds.get(i));
+            if(!hasCoverImage(media))media=byMal.get(malIds.get(i));
+            // The batch missed or the card had no id, so the title is the only
+            // route left. The budget stops a feed of id-less cards (Hianime
+            // search) from costing one search each; those cards stay uncached
+            // so a later feed can still fill them.
+            if(!hasCoverImage(media)){
+                if(title.isEmpty()||titleTries>=TITLE_BUDGET)continue;
+                titleTries++;
+                try{media=aniList(title);}catch(Exception ignored){}
+            }
+            // Last resort: MAL through Jikan, which is slow, so only the first
+            // few misses of a feed reach it.
+            if(!hasCoverImage(media)&&!title.isEmpty()&&malTries<MAL_TRIES){
+                malTries++;
+                try{media=malCover(title);}catch(Exception ignored){}
+            }
+            if(!hasCoverImage(media))media=new JSONObject();
+            storeCover(keys.get(i),media);
+            try{applyCover(card,media);}catch(Exception ignored){}
+        }
+        return cards;
+    }
+
+    private static boolean hasCover(JSONObject card){
+        if(!card.optString("thumbnail","").isEmpty())return true;
+        return hasCoverImage(card.optJSONObject("anilist"));
+    }
+    private static boolean hasCoverImage(JSONObject media){
+        if(media==null)return false;
+        JSONObject cover=media.optJSONObject("coverImage");
+        if(cover==null)return false;
+        return !cover.optString("medium","").isEmpty()||!cover.optString("large","").isEmpty()||!cover.optString("extraLarge","").isEmpty();
+    }
+    /** Many covers in one AniList request: Page{media(<field>:[ids])} for the
+     *  whole feed, chunked at the 50-per-page API limit. Keyed by the id asked
+     *  for (id or idMal), so the caller can pick its result without a scan. */
+    private Map<Integer,JSONObject> aniListBatch(String field,String keyField,List<Integer> ids){
+        Map<Integer,JSONObject> out=new HashMap<>();
+        List<Integer> wanted=new ArrayList<>();
+        for(Integer id:ids)if(id!=null&&id>0&&!wanted.contains(id))wanted.add(id);
+        for(int start=0;start<wanted.size();start+=50){
+            JSONArray list=new JSONArray();
+            for(Integer id:wanted.subList(start,Math.min(wanted.size(),start+50)))list.put(id.intValue());
+            String q="query($ids:[Int]){Page(page:1,perPage:50){media("+field+":$ids,type:ANIME){"+MEDIA_FIELDS+"}}}";
+            try{
+                JSONObject page=postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("ids",list)))
+                    .optJSONObject("data").optJSONObject("Page");
+                JSONArray media=page==null?null:page.optJSONArray("media");
+                for(int i=0;media!=null&&i<media.length();i++){
+                    JSONObject m=media.optJSONObject(i);
+                    if(m!=null)out.put(m.optInt(keyField,0),m);
+                }
+            }catch(Exception ignored){}
+        }
+        return out;
+    }
+    private static int idValue(String id){
+        if(id==null||id.isEmpty()||id.equals("null"))return 0;
+        try{int value=Integer.parseInt(id.trim());return value>0?value:0;}catch(Exception ignored){return 0;}
+    }
+    private JSONObject cachedCover(String key){
+        CacheStore c=cache;
+        if(c==null)return null;
+        String hit=c.get(key);
+        if(hit==null)return null;
+        try{return new JSONObject(hit);}catch(Exception ignored){return null;}
+    }
+    private void storeCover(String key,JSONObject value){
+        CacheStore c=cache;
+        if(c==null||value==null)return;
+        try{c.put(key,value.toString(),TTL_DAY);}catch(Exception ignored){}
+    }
+    /** MAL poster fallback: Jikan search, converted to the AniList shape. */
+    private JSONObject malCover(String title)throws Exception{
+        JSONObject root=jikan("/anime?q="+URLEncoder.encode(title,"UTF-8")+"&limit=1&sfw=true");
+        JSONArray data=root.optJSONArray("data");
+        JSONObject first=data==null||data.length()==0?null:data.optJSONObject(0);
+        if(first==null)return null;
+        JSONObject al=normalizeJikan(first).optJSONObject("anilist");
+        return hasCoverImage(al)?al:null;
+    }
+    /** Copy the looked-up art (and any missing metadata) onto the provider card. */
+    private void applyCover(JSONObject card,JSONObject media)throws Exception{
+        JSONObject cover=media.optJSONObject("coverImage");
+        if(cover==null)return;
+        JSONObject al=card.optJSONObject("anilist");
+        if(al==null){
+            card.put("anilist",media);
+        }else{
+            if(!hasCoverImage(al))al.put("coverImage",cover);
+            if(al.optString("bannerImage","").isEmpty()&&!media.optString("bannerImage","").isEmpty())al.put("bannerImage",media.optString("bannerImage"));
+            if(al.optJSONObject("title")==null&&media.optJSONObject("title")!=null)al.put("title",media.optJSONObject("title"));
+            if(al.opt("episodes")==null&&media.opt("episodes")!=null)al.put("episodes",media.opt("episodes"));
+            if(al.opt("averageScore")==null&&media.opt("averageScore")!=null)al.put("averageScore",media.opt("averageScore"));
+            if(al.opt("seasonYear")==null&&media.opt("seasonYear")!=null)al.put("seasonYear",media.opt("seasonYear"));
+        }
+        if(card.optString("thumbnail","").isEmpty()){
+            String thumb=cover.optString("large",cover.optString("medium",cover.optString("extraLarge","")));
+            if(!thumb.isEmpty())card.put("thumbnail",thumb);
+        }
+    }
     private JSONObject normalizeJikan(JSONObject entry)throws Exception{JSONObject d=entry.optJSONObject("data");if(d==null)d=entry;JSONObject images=d.optJSONObject("images"),jpg=images==null?null:images.optJSONObject("jpg"),webp=images==null?null:images.optJSONObject("webp");String title=d.optString("title");if(title.isEmpty())title=d.optString("title_english",d.optString("title_japanese"));JSONObject titles=new JSONObject().put("english",d.optString("title_english",title)).put("romaji",title);String jSmall=jpg==null?"":jpg.optString("small_image_url",jpg.optString("image_url"));String jMid=jpg==null?"":jpg.optString("image_url",jSmall);String jLarge=jpg==null?"":jpg.optString("large_image_url",jMid);String wSmall=webp==null?"":webp.optString("small_image_url",webp.optString("image_url"));String wMid=webp==null?"":webp.optString("image_url",wSmall);String wLarge=webp==null?"":webp.optString("large_image_url",wMid);JSONObject cover=new JSONObject().put("medium",wSmall.isEmpty()?jSmall:wSmall).put("large",wMid.isEmpty()?jMid:wMid).put("extraLarge",wLarge.isEmpty()?jLarge:wLarge);JSONArray genres=new JSONArray(),gs=d.optJSONArray("genres");if(gs!=null)for(int i=0;i<gs.length();i++)genres.put(gs.optJSONObject(i).optString("name"));JSONObject al=new JSONObject().put("title",titles).put("coverImage",cover).put("averageScore",d.optDouble("score")*10).put("episodes",d.opt("episodes")).put("status",d.optString("status")).put("seasonYear",d.opt("year")).put("description",d.optString("synopsis")).put("genres",genres).put("isAdult",d.optString("rating").toLowerCase().startsWith("rx"));return new JSONObject().put("id",JSONObject.NULL).put("jikan_id",d.optInt("mal_id")).put("title",title).put("thumbnail",wMid.isEmpty()?jMid:wMid).put("score",d.opt("score")).put("anilist",al);}
 
     private String findEpisodeId(Object value,String wanted){if(value instanceof JSONObject){JSONObject o=(JSONObject)value;if(o.has("id")&&wanted.equals(o.optString("number")))return o.optString("id");for(Iterator<String> it=o.keys();it.hasNext();){String found=findEpisodeId(o.opt(it.next()),wanted);if(!found.isEmpty())return found;}}else if(value instanceof JSONArray){JSONArray a=(JSONArray)value;for(int i=0;i<a.length();i++){String found=findEpisodeId(a.opt(i),wanted);if(!found.isEmpty())return found;}}return "";}
