@@ -26,7 +26,11 @@ public final class HianimeScraper {
     /** Heights the CDN names its rendition directories after (see relativeRendition). */
     private static final Set<String> KNOWN_HEIGHTS = new HashSet<>(Arrays.asList(
         "144", "240", "360", "426", "480", "540", "576", "720", "800", "1080", "1440", "2160", "4320"));
-    private static final Pattern SEARCH_ITEM = Pattern.compile("<div class=\\\"film-detail\\\">.*?<a href=\\\"[^\\\"]*/([^/\\\"]+)\\\"[^>]*title=\\\"([^\\\"]*)\\\"", Pattern.CASE_INSENSITIVE);
+    /** One search card: the cover image, the slug and the title sit in the same
+     *  block, so the poster comes from the page and needs no AniList lookup.
+     *  The gap stops at the next poster, so a card without a film-name anchor
+     *  is dropped instead of taking its neighbour's title. */
+    private static final Pattern SEARCH_ITEM = Pattern.compile("<img src=\\\"([^\\\"]+)\\\"\\s+class=\\\"film-poster-img\\\"(?:(?!film-poster-img).)*?<a href=\\\"[^\\\"]*/([^/\\\"]+)\\\"[^>]*title=\\\"([^\\\"]*)\\\"[^>]*class=\\\"dynamic-name\\\"", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern EPISODE_ITEM = Pattern.compile("data-number=\\\"([^\\\"]+)\\\".*?data-id=\\\"(\\d+)\\\".*?/watch/([^?\\\"]+)[?]ep=", Pattern.CASE_INSENSITIVE);
     private static final Pattern SERVER_TYPE = Pattern.compile("data-type=\\\"([^\\\"]+)\\\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern SERVER_ZOKO = Pattern.compile("data-server-name=\\\"ZokoAnime\\\"", Pattern.CASE_INSENSITIVE);
@@ -63,10 +67,13 @@ public final class HianimeScraper {
             int sidebar = page.indexOf("id=\"main-sidebar\"");
             Matcher m = SEARCH_ITEM.matcher(sidebar < 0 ? page : page.substring(0, sidebar));
             while (m.find() && out.length() < 40) {
-                String id = html(m.group(1));
+                String poster = posterUrl(m.group(1));
+                String id = html(m.group(2));
                 if (!seen.add(id)) continue;
-                String title = html(m.group(2));
-                out.put(new JSONObject().put("id", id).put("title", title).put("raw_title", title));
+                String title = html(m.group(3));
+                JSONObject card = new JSONObject().put("id", PREFIX + id).put("title", title).put("raw_title", title);
+                if (!poster.isEmpty()) card.put("thumbnail", poster);
+                out.put(card);
             }
             return out;
         });
@@ -283,6 +290,13 @@ public final class HianimeScraper {
     private static String origin(String url) { try { java.net.URL u = new java.net.URL(url); return u.getProtocol() + "://" + u.getHost() + "/"; } catch (Exception e) { return BASE + "/"; } }
     private static String html(String value) { return value.replace("&#039;", "'").replace("&quot;", "\"").replace("&amp;", "&"); }
     private static String unescape(String value) { return value.replace("\\/", "/").replace("\\u0026", "&"); }
+    /** A poster URL the WebView can load, or "" so the card is left to
+     *  fillCovers instead of getting an empty or relative src. */
+    private static String posterUrl(String value) {
+        String url = unescape(html(value == null ? "" : value)).trim();
+        if (url.startsWith("//")) url = "https:" + url;
+        return url.startsWith("https://") || url.startsWith("http://") ? url : "";
+    }
     private static double episodeNumber(String value) { try { return Double.parseDouble(value); } catch (Exception e) { return Double.MAX_VALUE; } }
     private static int parseHeight(String value) { try { return Integer.parseInt(value); } catch (Exception e) { return 0; } }
     private static JSONObject error(String message) throws Exception { return new JSONObject().put("error", message); }
