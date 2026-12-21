@@ -58,7 +58,8 @@ public final class HianimeScraper {
     public JSONArray search(String query, String ignoredMode) throws Exception {
         String q = query == null ? "" : query.trim();
         if (q.isEmpty()) throw new IOException("Empty search query");
-        return cachedArray("hianime-search|" + q.toLowerCase(Locale.US), TTL_DAY, () -> {
+        // v2: rows without a thumbnail came from the old search parser.
+        return cachedArray("hianime-search|v2|" + q.toLowerCase(Locale.US), TTL_DAY, () -> {
             String page = request("GET", BASE + "/search?keyword=" + URLEncoder.encode(q, "UTF-8"), BASE + "/");
             page = page.replace("\\\"", "\"");
             JSONArray out = new JSONArray();
