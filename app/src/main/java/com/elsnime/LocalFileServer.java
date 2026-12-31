@@ -48,10 +48,14 @@ final class LocalFileServer {
     }
 
     private static final class HlsProxy {
-        final String token;
-        final String referer;
-        HlsProxy(String token, String referer) { this.token = token; this.referer = referer; }
+        final String token, referer, origin;
+        final long seq;
+        HlsProxy(String token, String referer, String origin, long seq) { this.token = token; this.referer = referer; this.origin = origin == null ? "" : origin; this.seq = seq; }
     }
+
+    private static final int MAX_HLS_PROXIES = 256;
+    private static final int SUBTITLE_MAX_BYTES = 4 * 1024 * 1024;
+    private final java.util.concurrent.atomic.AtomicLong proxySeq = new java.util.concurrent.atomic.AtomicLong();
 
     private static volatile LocalFileServer instance;
 
@@ -91,10 +95,35 @@ final class LocalFileServer {
     /** Routes an HLS master and all nested playlists/segments through loopback,
      *  adding the provider's required headers on native HTTP requests. */
     String registerHlsProxy(String master, String referer) {
+        return registerHlsProxy(master, referer, "");
+    }
+
+    String registerHlsProxy(String master, String referer, String origin) {
         String token = "hls" + UUID.randomUUID().toString().replace("-", "");
-        HlsProxy proxy = new HlsProxy(token, referer);
-        hlsProxies.put(token, proxy);
+        putProxy(new HlsProxy(token, referer, origin, proxySeq.incrementAndGet()));
         return proxyUrl(token, master, "master.m3u8");
+    }
+
+    /** Bounded store: when too many tokens pile up, drop the oldest ones. */
+    private synchronized void putProxy(HlsProxy proxy) {
+        hlsProxies.put(proxy.token, proxy);
+        if (hlsProxies.size() <= MAX_HLS_PROXIES) return;
+        HlsProxy[] all = hlsProxies.values().toArray(new HlsProxy[0]);
+        java.util.Arrays.sort(all, (a, b) -> Long.compare(a.seq, b.seq));
+        int remove = all.length - MAX_HLS_PROXIES / 2;
+        for (int i = 0; i < remove; i++) hlsProxies.remove(all[i].token);
+    }
+
+    /** Proxies one remote resource (e.g. a VTT subtitle) through loopback so the
+     *  WebView/MPV requests carry the provider's referer and UA headers. */
+    String registerSubtitleProxy(String target, String referer) {
+        return registerSubtitleProxy(target, referer, "");
+    }
+
+    String registerSubtitleProxy(String target, String referer, String origin) {
+        String token = "hls" + UUID.randomUUID().toString().replace("-", "");
+        putProxy(new HlsProxy(token, referer, origin, proxySeq.incrementAndGet()));
+        return proxyUrl(token, target, "subtitle.vtt");
     }
 
     void unregister(String token) { entries.remove(token); }
@@ -140,7 +169,7 @@ final class LocalFileServer {
                     proxyRespond(out, "404 Not Found", "text/plain", "Not found".getBytes(StandardCharsets.UTF_8), method);
                     return;
                 }
-                proxyRequest(out, method, target, proxy, range);
+                proxyRequest(out, method, target, proxy, range, p.contains("/subtitle.vtt"));
                 return;
             }
             boolean playlist = p.endsWith(".m3u8");
@@ -174,6 +203,10 @@ final class LocalFileServer {
             StringBuilder h = new StringBuilder();
             h.append("HTTP/1.1 ").append(partial ? "206 Partial Content" : "200 OK").append("\r\n");
             h.append("Content-Type: ").append(e.mime).append("\r\n");
+            h.append("Access-Control-Allow-Origin: *\r\n");
+            h.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
+            h.append("Access-Control-Allow-Headers: Range\r\n");
+            h.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n");
             h.append("Accept-Ranges: bytes\r\n");
             h.append("Content-Length: ").append(len).append("\r\n");
             if (partial) {
@@ -196,7 +229,7 @@ final class LocalFileServer {
         } catch (Exception ignored) {}
     }
 
-    private void proxyRequest(OutputStream out, String method, String target, HlsProxy proxy, String range) throws IOException {
+    private void proxyRequest(OutputStream out, String method, String target, HlsProxy proxy, String range, boolean subtitle) throws IOException {
         if ("OPTIONS".equalsIgnoreCase(method)) {
             proxyRespond(out, "204 No Content", "text/plain", new byte[0], method);
             return;
@@ -217,6 +250,7 @@ final class LocalFileServer {
             c.setRequestProperty("Accept", "*/*");
             c.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
             if (proxy.referer != null && !proxy.referer.isEmpty()) c.setRequestProperty("Referer", proxy.referer);
+            if (proxy.origin != null && !proxy.origin.isEmpty()) c.setRequestProperty("Origin", proxy.origin);
             if (range != null && !range.isEmpty()) c.setRequestProperty("Range", range);
 
             int code = c.getResponseCode();
@@ -228,6 +262,13 @@ final class LocalFileServer {
                 return;
             }
             try (InputStream body = upstream) {
+                if (subtitle && code >= 200 && code < 300) {
+                    byte[] data = readAll(body, SUBTITLE_MAX_BYTES);
+                    String text = new String(data, StandardCharsets.UTF_8);
+                    String vtt = SubtitleConverter.toVtt(text);
+                    proxyRespond(out, status(code), "text/vtt; charset=utf-8", vtt.getBytes(StandardCharsets.UTF_8), method);
+                    return;
+                }
                 if (playlist && code >= 200 && code < 300) {
                     byte[] data = readAll(body);
                     String text = new String(data, StandardCharsets.UTF_8);
@@ -314,6 +355,17 @@ final class LocalFileServer {
         return out.toByteArray();
     }
 
+    private static byte[] readAll(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[CHUNK];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            if (out.size() + n > maxBytes) throw new IOException("Response too large");
+            out.write(buffer, 0, n);
+        }
+        return out.toByteArray();
+    }
+
     private static void proxyStream(OutputStream out, HttpURLConnection upstream, InputStream body, int code, String method) throws IOException {
         long length = upstream.getContentLengthLong();
         String type = upstream.getContentType();
@@ -380,6 +432,11 @@ final class LocalFileServer {
         StringBuilder h = new StringBuilder();
         h.append("HTTP/1.1 ").append(status).append("\r\n");
         h.append("Content-Type: ").append(mime).append("\r\n");
+        // CORS: the WebView page is file://, so <track> and XHR need this.
+        h.append("Access-Control-Allow-Origin: *\r\n");
+        h.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
+        h.append("Access-Control-Allow-Headers: Range\r\n");
+        h.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n");
         h.append("Content-Length: ").append(body.length).append("\r\n");
         h.append("Connection: close\r\n\r\n");
         out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));

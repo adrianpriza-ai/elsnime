@@ -86,18 +86,20 @@ final class Downloader {
     // here instead of anidb.app, which cannot decode them).
     private final AnikotoScraper anikoto;
     private final HianimeScraper hianime;
-    private volatile String source = "hianime";
+    private final MiruroScraper miruro;
+    private volatile String source = "miruro";
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Map<String, Task> tasks = new ConcurrentHashMap<>(); // "animeId|episode" -> Task
     private final Map<String, JSONObject> lastEvent = new ConcurrentHashMap<>(); // "animeId|episode" -> last emitted event
     private final SharedPreferences prefs;
 
-    Downloader(Context c, AniDbScraper s, AnikotoScraper a, HianimeScraper h, Listener l) {
+    Downloader(Context c, AniDbScraper s, AnikotoScraper a, HianimeScraper h, MiruroScraper m, Listener l) {
         ctx = c.getApplicationContext();
         scraper = s;
         anikoto = a;
         hianime = h;
+        miruro = m;
         listeners.add(l);
         prefs = ctx.getSharedPreferences("downloads", Context.MODE_PRIVATE);
         // Downloads interrupted by a process death (force-stop, crash, kill)
@@ -110,7 +112,7 @@ final class Downloader {
     }
 
     void setSource(String value) {
-        source = "anidb".equalsIgnoreCase(value) ? "anidb" : ("anikoto".equalsIgnoreCase(value) ? "anikoto" : "hianime");
+        source = "anidb".equalsIgnoreCase(value) ? "anidb" : ("anikoto".equalsIgnoreCase(value) ? "anikoto" : ("hianime".equalsIgnoreCase(value) ? "hianime" : "miruro"));
     }
 
     /** Extra event listeners (e.g. DownloadService's progress notification). */
@@ -173,14 +175,28 @@ final class Downloader {
         String dir = sanitizeTitle(animeTitle);
         String base = dir + " - Episode " + episode;
         if (Build.VERSION.SDK_INT >= 29) {
-            String relDir = RELATIVE_ROOT + dir + "/";
-            for (String ext : new String[]{".mp4", ".ts"}) {
-                JSONObject f = queryFile(relDir, base + ext);
-                if (f != null) return f;
-            }
-            return null;
+            return findStoredFile(RELATIVE_ROOT + dir + "/", dir, base);
         }
-        File dirF = publicDir(dir);
+        JSONObject found = findLegacyFile(publicDir(dir), dir, base);
+        return found;
+    }
+
+    /** True when name is the expected episode file or a MediaStore conflict
+     *  copy such as "Title - Episode 1 (1).mp4". */
+    private static boolean matchesStoredName(String name, String base) {
+        if (name == null) return false;
+        if (name.equals(base + ".mp4") || name.equals(base + ".ts")) return true;
+        if (!name.startsWith(base + " (")) return false;
+        int close = name.indexOf(')', base.length() + 2);
+        if (close <= base.length() + 2) return false;
+        String num = name.substring(base.length() + 2, close);
+        if (num.isEmpty()) return false;
+        for (int i = 0; i < num.length(); i++) if (!Character.isDigit(num.charAt(i))) return false;
+        String rest = name.substring(close + 1);
+        return rest.equals(".mp4") || rest.equals(".ts");
+    }
+
+    private JSONObject findLegacyFile(File dirF, String dir, String base) {
         for (String ext : new String[]{".mp4", ".ts"}) {
             File f = new File(dirF, base + ext);
             if (f.exists() && f.isFile()) {
@@ -188,29 +204,126 @@ final class Downloader {
                 catch (Exception ignored) {}
             }
         }
+        File[] fs = dirF.listFiles();
+        if (fs != null) for (File f : fs) {
+            if (!f.isFile() || !matchesStoredName(f.getName(), base)) continue;
+            try { return new JSONObject().put("fileName", f.getName()).put("dirName", dir).put("size", f.length()); }
+            catch (Exception ignored) {}
+        }
         return null;
+    }
+
+    /** Find the episode file in MediaStore, including a conflict-renamed copy
+     *  (MediaStore appends " (1)" when a file with the same name exists). */
+    private JSONObject findStoredFile(String relDir, String dir, String base) {
+        for (String ext : new String[]{".mp4", ".ts"}) {
+            JSONObject f = queryFile(relDir, base + ext);
+            if (f != null) return f;
+        }
+        try (Cursor c = ctx.getContentResolver().query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.SIZE},
+                MediaStore.Video.Media.RELATIVE_PATH + "=?",
+                new String[]{relDir}, null)) {
+            if (c != null) while (c.moveToNext()) {
+                String name = c.getString(0);
+                if (matchesStoredName(name, base)) {
+                    return new JSONObject().put("fileName", name).put("dirName", dir).put("size", c.getLong(1));
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /** Subtitle file kept with a download, in app-private storage so no
+     *  MediaStore entry or permission is needed for the .vtt. */
+    private File subtitleFile(String dir, String base) {
+        return new File(new File(ctx.getFilesDir(), "subtitles"), dir + "__" + base + ".vtt");
+    }
+
+    /** Saved subtitle for a completed download, or null when there is none. */
+    File findSubtitle(String dir, String fileName) {
+        try {
+            String base = fileName.replaceFirst("\\.(mp4|ts)$", "");
+            File f = subtitleFile(dir, base);
+            return f.exists() && f.isFile() && f.length() > 0 ? f : null;
+        } catch (Exception e) { return null; }
     }
 
     /** Delete a completed download (and stop any active one). Returns true if a file was removed. */
     boolean deleteFile(String animeTitle, String episode) {
+        return deleteFile(animeTitle, episode, null);
+    }
+
+    /** Delete a download. When fileName is given (the actual stored name, which
+     *  may include a conflict suffix such as " (1)"), delete that exact file;
+     *  otherwise locate the episode file, including conflict-renamed copies. */
+    boolean deleteFile(String animeTitle, String episode, String fileName) {
         try {
             String dir = sanitizeTitle(animeTitle);
             String base = dir + " - Episode " + episode;
+            String target = fileName == null ? "" : fileName.trim();
             if (Build.VERSION.SDK_INT >= 29) {
                 String relDir = RELATIVE_ROOT + dir + "/";
-                for (String ext : new String[]{".mp4", ".ts"}) {
-                    Uri uri = queryUri(relDir, base + ext);
-                    if (uri != null) return ctx.getContentResolver().delete(uri, null, null) > 0;
+                Uri uri = null;
+                if (!target.isEmpty() && matchesStoredName(target, base)) {
+                    uri = queryUri(relDir, target);
                 }
-                return false;
+                if (uri == null) uri = findStoredUri(relDir, base);
+                if (uri == null) return false;
+                boolean removed = ctx.getContentResolver().delete(uri, null, null) > 0;
+                if (removed) {
+                    subtitleFile(dir, base).delete();
+                    if (!target.isEmpty()) subtitleFile(dir, target.replaceFirst("\\.(mp4|ts)$", "")).delete();
+                }
+                return removed;
             }
             File dirF = publicDir(dir);
-            for (String ext : new String[]{".mp4", ".ts"}) {
-                File f = new File(dirF, base + ext);
-                if (f.exists()) return f.delete();
+            if (!target.isEmpty()) {
+                File exact = new File(dirF, target);
+                if (matchesStoredName(target, base) && exact.exists()) {
+                    subtitleFile(dir, target.replaceFirst("\\.(mp4|ts)$", "")).delete();
+                    return exact.delete();
+                }
             }
-            return false;
+            File match = findLegacyFileObj(dirF, base);
+            if (match == null) return false;
+            subtitleFile(dir, match.getName().replaceFirst("\\.(mp4|ts)$", "")).delete();
+            subtitleFile(dir, base).delete();
+            return match.delete();
         } catch (Exception ignored) { return false; }
+    }
+
+    private Uri findStoredUri(String relDir, String base) {
+        for (String ext : new String[]{".mp4", ".ts"}) {
+            Uri uri = queryUri(relDir, base + ext);
+            if (uri != null) return uri;
+        }
+        Uri fallback = null;
+        try (Cursor c = ctx.getContentResolver().query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME},
+                MediaStore.Video.Media.RELATIVE_PATH + "=?",
+                new String[]{relDir}, null)) {
+            if (c != null) while (c.moveToNext()) {
+                if (!matchesStoredName(c.getString(1), base)) continue;
+                Uri uri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, String.valueOf(c.getLong(0)));
+                if (fallback == null) fallback = uri;
+            }
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+
+    private File findLegacyFileObj(File dirF, String base) {
+        for (String ext : new String[]{".mp4", ".ts"}) {
+            File f = new File(dirF, base + ext);
+            if (f.exists() && f.isFile()) return f;
+        }
+        File[] fs = dirF.listFiles();
+        if (fs != null) for (File f : fs) {
+            if (f.isFile() && matchesStoredName(f.getName(), base)) return f;
+        }
+        return null;
     }
 
     /** Cancel every active download and delete all files under Movies/Elsnime
@@ -241,6 +354,11 @@ final class Downloader {
                 d.delete(); // sweep the now-empty per-anime dirs too
             }
         }
+        // Drop every saved subtitle too (app-private folder).
+        File subDir = new File(ctx.getFilesDir(), "subtitles");
+        File[] subs = subDir.listFiles();
+        if (subs != null) for (File f : subs) if (f.isFile() && f.delete()) deleted++;
+        subDir.delete();
         // Also free the downloader's working storage: every temp file in the
         // app cache, except the ones an active (just-cancelled) task is still
         // writing — those clean themselves up when the worker notices.
@@ -295,9 +413,11 @@ final class Downloader {
 
     private void run(Task t) {
         File tmp = new File(ctx.getCacheDir(), t.uid + ".part");
+        File audioTmp = new File(ctx.getCacheDir(), t.uid + ".audio.part");
         // Drop any stale temp with the same uid — older builds could leave a
         // .mp4 remux output behind after a crash.
         new File(ctx.getCacheDir(), t.uid + ".mp4").delete();
+        audioTmp.delete();
         Resume resume = t.resume;
         boolean keepProgress = false;
         try {
@@ -307,15 +427,24 @@ final class Downloader {
             // Anikoto fallback ids are served by the AnikotoScraper (MegaPlay
             // sources); everything else goes through anidb.app as before.
             JSONObject stream;
-            if ("hianime".equals(source) || HianimeScraper.owns(t.animeId)) stream = hianime.stream(t.animeId, t.episode, t.type);
-            else if ("anikoto".equals(source) || AnikotoScraper.owns(t.animeId) || AnikotoScraper.ownsNumeric(t.animeId)) stream = anikoto.stream(t.animeId, t.episode, t.type);
+            if (MiruroScraper.owns(t.animeId)) stream = miruro.stream(t.animeId, t.episode, t.type);
+            else if (HianimeScraper.owns(t.animeId)) stream = hianime.stream(t.animeId, t.episode, t.type);
+            else if (AnikotoScraper.owns(t.animeId) || AnikotoScraper.ownsNumeric(t.animeId)) stream = anikoto.stream(t.animeId, t.episode, t.type);
+            else if (!"anidb".equals(source) && HianimeScraper.isLegacyId(t.animeId)) stream = hianime.legacyOwns(t.animeId)
+                ? hianime.stream(t.animeId, t.episode, t.type) : scraper.stream(t.animeId, t.episode, t.type);
+            else if ("miruro".equals(source)) stream = miruro.stream(t.animeId, t.episode, t.type);
+            else if ("hianime".equals(source)) stream = hianime.stream(t.animeId, t.episode, t.type);
+            else if ("anikoto".equals(source)) stream = anikoto.stream(t.animeId, t.episode, t.type);
             else stream = scraper.stream(t.animeId, t.episode, t.type);
             if (t.cancelled) { emit(t, "cancelled", null, 0, 0, 0, ""); return; }
             if (stream.has("error")) { emit(t, "error", null, 0, 0, 0, stream.optString("error")); return; }
 
             String referer = stream.optString("referer");
+            String origin = stream.optString("origin");
             String master = stream.optString("master");
             String url = stream.optString("url");
+            String audioUrl = stream.optString("audio");
+            String subtitleUrl = stream.optString("subtitle");
             if (url.isEmpty()) { emit(t, "error", null, 0, 0, 0, "No stream available"); return; }
 
             int target = parseHeight(t.quality);
@@ -324,7 +453,7 @@ final class Downloader {
             // the Default Quality setting like the player's menu does).
             if (target > 0 && !master.isEmpty()) {
                 try {
-                    String mm = fetchText(master, referer);
+                    String mm = fetchText(master, referer, origin);
                     if (mm.contains("#EXT-X-STREAM-INF")) {
                         String v = AniDbScraper.pickVariant(master, mm, target);
                         if (!v.isEmpty()) url = v;
@@ -332,22 +461,24 @@ final class Downloader {
                 } catch (Exception ignored) {}
             }
 
-            String manifest = fetchText(url, referer);
+            String manifest = fetchText(url, referer, origin);
             // A variant playlist can itself be a master (rare) — follow once.
             if (manifest.contains("#EXT-X-STREAM-INF")) {
                 String v = AniDbScraper.pickVariant(url, manifest, target > 0 ? target : 0);
-                if (!v.isEmpty()) { url = v; manifest = fetchText(url, referer); }
+                if (!v.isEmpty()) { url = v; manifest = fetchText(url, referer, origin); }
             }
             String dir = sanitizeTitle(t.animeTitle);
             String base = dir + " - Episode " + t.episode;
 
             if (!manifest.contains("#EXTM3U")) {
                 // Not a playlist: a single-file stream — just fetch it.
-                boolean ok = downloadSegments(t, null, Collections.singletonList(url), null, null, 0, referer, tmp, resume);
+                boolean ok = downloadSegments(t, null, Collections.singletonList(url), null, null, 0, referer, origin, tmp, resume);
                 if (!ok) { tmp.delete(); emit(t, "cancelled", null, 0, 0, 0, ""); return; }
+                if (!prepareAudio(t, audioUrl, referer, origin, audioTmp)) { tmp.delete(); emit(t, "cancelled", null, 0, 0, 0, ""); return; }
+                File directAudio = audioTmp.exists() && audioTmp.length() > 0 ? audioTmp : null;
                 // A direct .mp4 (starts with an ftyp box) is stored as-is —
                 // no pointless (and crash-prone) remux of an already-MP4 file.
-                storeAndFinish(t, tmp, dir, base, looksLikeMp4(tmp));
+                storeAndFinish(t, tmp, dir, base, looksLikeMp4(tmp), directAudio, subtitleUrl, referer, origin);
                 return;
             }
 
@@ -403,14 +534,18 @@ final class Downloader {
             boolean ok;
             if (initUrl != null) {
                 // fMP4: already MP4, just concatenate — no conversion.
-                ok = downloadSegments(t, initUrl, segments, keyUrl, iv, mediaSeq, referer, tmp, resume);
+                ok = downloadSegments(t, initUrl, segments, keyUrl, iv, mediaSeq, referer, origin, tmp, resume);
                 if (!ok) { tmp.delete(); emit(t, "cancelled", null, 0, 0, 0, ""); return; }
-                storeAndFinish(t, tmp, dir, base, true);
+                if (!prepareAudio(t, audioUrl, referer, origin, audioTmp)) { tmp.delete(); emit(t, "cancelled", null, 0, 0, 0, ""); return; }
+                File fmp4Audio = audioTmp.exists() && audioTmp.length() > 0 ? audioTmp : null;
+                storeAndFinish(t, tmp, dir, base, true, fmp4Audio, subtitleUrl, referer, origin);
                 return;
             }
-            ok = downloadSegments(t, null, segments, keyUrl, iv, mediaSeq, referer, tmp, resume);
+            ok = downloadSegments(t, null, segments, keyUrl, iv, mediaSeq, referer, origin, tmp, resume);
             if (!ok) { tmp.delete(); emit(t, "cancelled", null, 0, 0, 0, ""); return; }
-            storeAndFinish(t, tmp, dir, base, false);
+            if (!prepareAudio(t, audioUrl, referer, origin, audioTmp)) { tmp.delete(); emit(t, "cancelled", null, 0, 0, 0, ""); return; }
+            File tsAudio = audioTmp.exists() && audioTmp.length() > 0 ? audioTmp : null;
+            storeAndFinish(t, tmp, dir, base, false, tsAudio, subtitleUrl, referer, origin);
         } catch (Throwable e) {
             // Throwable, not just Exception: an OutOfMemoryError from a bogus
             // sample size (or any other Error) must degrade to a clean error
@@ -429,6 +564,7 @@ final class Downloader {
                 emit(t, "error", null, 0, 0, 0, (msg == null || msg.isEmpty()) ? "Download failed" : msg);
             }
         } finally {
+            audioTmp.delete();
             tasks.remove(t.key);
             lastEvent.remove(t.key);
             // Kept progress stays resumable; everything else forgets the task.
@@ -448,10 +584,10 @@ final class Downloader {
      *  the same point, before its partial file is given up on. */
     private static final int MAX_RESUME_ATTEMPTS = 3;
 
-    private boolean downloadSegments(Task t, String initUrl, List<String> segments, String keyUrl, byte[] iv, long mediaSeq, String referer, File tmp, Resume resume) throws IOException {
+    private boolean downloadSegments(Task t, String initUrl, List<String> segments, String keyUrl, byte[] iv, long mediaSeq, String referer, String origin, File tmp, Resume resume) throws IOException {
         byte[] key = null;
         if (keyUrl != null && !keyUrl.isEmpty()) {
-            key = fetchBytes(keyUrl, referer);
+            key = fetchBytes(keyUrl, referer, origin);
             if (key == null || key.length != 16) throw new IOException("Could not load the stream's decryption key");
         }
         int total = segments.size();
@@ -482,7 +618,7 @@ final class Downloader {
         try (FileOutputStream out = new FileOutputStream(tmp, bytes > 0)) {
             if (initUrl != null && !initInFile) {
                 if (t.cancelled) return false;
-                byte[] init = fetchSegment(initUrl, referer);
+                byte[] init = fetchSegment(initUrl, referer, origin);
                 if (t.cancelled) return false;
                 out.write(init);
                 bytes += init.length;
@@ -495,7 +631,7 @@ final class Downloader {
                 // Keep up to FETCH_WINDOW fetches in flight.
                 while (inflight.size() < FETCH_WINDOW && next < total) {
                     final int i = next++;
-                    inflight.add(pool.submit(() -> t.cancelled ? null : fetchSegment(segments.get(i), referer)));
+                    inflight.add(pool.submit(() -> t.cancelled ? null : fetchSegment(segments.get(i), referer, origin)));
                 }
                 // Always take the oldest in-flight segment, in order.
                 Future<byte[]> head = inflight.remove(0);
@@ -524,10 +660,129 @@ final class Downloader {
         return !t.cancelled;
     }
 
-    private void storeAndFinish(Task t, File tmp, String dir, String base, boolean alreadyMp4) throws IOException {
+    /** Download a separate HLS audio track (or direct audio file) to a temp
+     *  file so remuxToMp4 can mux it with the video. Returns false on cancel. */
+    private boolean prepareAudio(Task t, String audioUrl, String referer, String origin, File out) throws IOException {
+        if (audioUrl == null || audioUrl.isEmpty()) return true;
+        URL parsed;
+        try { parsed = new URL(audioUrl); } catch (Exception e) { throw new IOException("Bad audio URL", e); }
+        if (!"http".equalsIgnoreCase(parsed.getProtocol()) && !"https".equalsIgnoreCase(parsed.getProtocol()))
+            throw new IOException("Unsupported protocol: " + parsed.getProtocol());
+        HttpURLConnection c = (HttpURLConnection) parsed.openConnection();
+        c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        c.setRequestProperty("User-Agent", UA);
+        c.setRequestProperty("Accept", "*/*");
+        if (referer != null && !referer.isEmpty()) c.setRequestProperty("Referer", referer);
+        if (origin != null && !origin.isEmpty()) c.setRequestProperty("Origin", origin);
+        String manifest;
+        try {
+            int code = c.getResponseCode();
+            if (code >= 400) throw new HttpStatusException(code);
+            try (InputStream in = c.getInputStream()) {
+                byte[] head = new byte[4096];
+                int hn = 0, r;
+                while (hn < head.length && (r = in.read(head, hn, head.length - hn)) > 0) hn += r;
+                String prefix = new String(head, 0, hn, StandardCharsets.UTF_8);
+                if (!prefix.contains("#EXTM3U")) {
+                    // Direct audio file: stream it to disk instead of buffering
+                    // the whole file in memory, and report progress.
+                    try (FileOutputStream os = new FileOutputStream(out)) {
+                        os.write(head, 0, hn);
+                        long bytes = hn;
+                        emit(t, "downloading", null, 0, 0, bytes, "");
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            if (t.cancelled) return false;
+                            os.write(buf, 0, n);
+                            bytes += n;
+                            emit(t, "downloading", null, 0, 0, bytes, "");
+                        }
+                    }
+                    return true;
+                }
+                ByteArrayOutputStream rest = new ByteArrayOutputStream();
+                rest.write(head, 0, hn);
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (rest.size() + n > MAX_SEGMENT_BYTES) throw new IOException("Audio playlist is too large");
+                    rest.write(buf, 0, n);
+                }
+                manifest = new String(rest.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally { c.disconnect(); }
+        String url = audioUrl;
+        if (manifest.contains("#EXT-X-STREAM-INF")) {
+            String v = AniDbScraper.pickVariant(url, manifest, 0);
+            if (!v.isEmpty()) { url = v; manifest = fetchText(url, referer, origin); }
+        }
+        List<String> segments = new ArrayList<>();
+        String keyUrl = null, initUrl = null;
+        byte[] iv = null;
+        long mediaSeq = 0;
+        for (String line : manifest.split("\n")) {
+            line = line.trim();
+            if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                try { mediaSeq = Long.parseLong(line.substring(line.indexOf(':') + 1).trim()); } catch (Exception ignored) {}
+            } else if (line.startsWith("#EXT-X-MAP:")) {
+                Matcher um = Pattern.compile("URI=\"([^\"]+)\"").matcher(line);
+                if (um.find() && !line.contains("BYTERANGE=")) initUrl = absoluteUrl(url, um.group(1));
+            } else if (line.startsWith("#EXT-X-KEY:")) {
+                Matcher m = Pattern.compile("METHOD=([^,]+)").matcher(line);
+                if (m.find()) {
+                    String method = m.group(1).trim();
+                    if ("NONE".equalsIgnoreCase(method)) keyUrl = null;
+                    else if ("AES-128".equalsIgnoreCase(method)) {
+                        Matcher u = Pattern.compile("URI=\"([^\"]+)\"").matcher(line);
+                        if (u.find()) keyUrl = absoluteUrl(url, u.group(1));
+                        Matcher ivm = Pattern.compile("IV=0x([0-9a-fA-F]+)").matcher(line);
+                        if (ivm.find()) {
+                            String hex = ivm.group(1);
+                            if (hex.length() == 32) {
+                                byte[] b = new byte[16];
+                                for (int k = 0; k < 16; k++) b[k] = (byte) Integer.parseInt(hex.substring(k * 2, k * 2 + 2), 16);
+                                iv = b;
+                            }
+                        }
+                    }
+                }
+            } else if (!line.startsWith("#") && !line.isEmpty()) {
+                segments.add(absoluteUrl(url, line));
+            }
+        }
+        if (segments.isEmpty()) throw new IOException("No playable audio segments found");
+        byte[] key = keyUrl == null || keyUrl.isEmpty() ? null : fetchBytes(keyUrl, referer, origin);
+        if (key != null && key.length != 16) throw new IOException("Could not load the stream's audio key");
+        try (FileOutputStream os = new FileOutputStream(out)) {
+            long bytes = 0;
+            if (initUrl != null) {
+                byte[] init = fetchSegment(initUrl, referer, origin);
+                os.write(init);
+                bytes += init.length;
+            }
+            for (int i = 0; i < segments.size(); i++) {
+                if (t.cancelled) return false;
+                emit(t, "downloading", null, i, segments.size(), bytes, "");
+                byte[] data = fetchSegment(segments.get(i), referer, origin);
+                if (key != null) {
+                    try { data = decryptSegment(key, iv, mediaSeq + i, data); }
+                    catch (Exception e) { throw new IOException("Could not decrypt audio stream", e); }
+                }
+                os.write(data);
+                bytes += data.length;
+            }
+            emit(t, "downloading", null, segments.size(), segments.size(), bytes, "");
+        }
+        return true;
+    }
+
+    private void storeAndFinish(Task t, File tmp, String dir, String base, boolean alreadyMp4, File audioTmp, String subtitleUrl, String referer, String origin) throws IOException {
         String stored;
         long size;
-        if (alreadyMp4) {
+        if (alreadyMp4 && audioTmp == null) {
             // fMP4 (or a direct .mp4 file) is already MP4 — no conversion, no
             // MediaMuxer, nothing that can crash natively. Store it as-is.
             stored = storeFile(tmp, dir, base + ".mp4", "video/mp4");
@@ -543,13 +798,15 @@ final class Downloader {
             stored = null;
             size = tmp.length();
             File mp4 = null;
-            try { mp4 = remuxToMp4(tmp); }
+            Throwable remuxError = null;
+            try { mp4 = remuxToMp4(tmp, audioTmp); }
             catch (Throwable e) {
+                remuxError = e;
                 if (mp4 != null) mp4.delete();
                 mp4 = null;
-                // The download still succeeds via the .ts fallback; the reason
-                // is logged for debugging (adb logcat -s Elsnime).
-                Log.w("Elsnime", "Remux to mp4 failed, keeping .ts: " + e, e);
+                // Without a separate audio file the .ts fallback still works;
+                // the reason is logged for debugging (adb logcat -s Elsnime).
+                Log.w("Elsnime", "Remux to mp4 failed: " + e, e);
             }
             if (mp4 != null && mp4.length() > 0) {
                 // The remux consumed the .part — drop it so the cache never
@@ -563,6 +820,14 @@ final class Downloader {
                     // not linger in the cache.
                     mp4.delete();
                 }
+            } else if (audioTmp != null) {
+                // Miruro video can have no audio track of its own. Never fall
+                // back to a silent file when the separate audio failed to mux.
+                throw new IOException("Could not mux audio and video. The download was not saved.", remuxError);
+            } else if (alreadyMp4) {
+                stored = storeFile(tmp, dir, base + ".mp4", "video/mp4");
+                size = tmp.length();
+                tmp.delete();
             } else {
                 stored = storeFile(tmp, dir, base + ".ts", "video/mp2t");
                 size = tmp.length();
@@ -573,10 +838,28 @@ final class Downloader {
         }
         if (t.cancelled) {
             if (stored != null) removeStoredFile(dir, stored);
+            subtitleFile(dir, base).delete();
             emit(t, "cancelled", null, 0, 0, 0, ""); // JS removes the entry on this
             return;
         }
+        String subBase = stored != null ? stored.replaceFirst("\\.(mp4|ts)$", "") : base;
+        saveSubtitle(dir, subBase, subtitleUrl, referer, origin);
         emit(t, "done", stored, 1, 1, size, "");
+    }
+
+    /** Fetch the episode's VTT next to the download's metadata. Best-effort:
+     *  a failed subtitle fetch never fails the video download. */
+    private void saveSubtitle(String dir, String base, String subtitleUrl, String referer, String origin) {
+        File f = subtitleFile(dir, base);
+        if (subtitleUrl == null || subtitleUrl.isEmpty()) { f.delete(); return; }
+        try {
+            byte[] data = fetchBytes(subtitleUrl, referer, origin);
+            if (data == null || data.length == 0) return;
+            String text = SubtitleConverter.toVtt(new String(data, StandardCharsets.UTF_8));
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (FileOutputStream os = new FileOutputStream(f)) { os.write(text.getBytes(StandardCharsets.UTF_8)); }
+        } catch (Exception ignored) {}
     }
 
     // -storage
@@ -607,13 +890,34 @@ final class Downloader {
             v.clear();
             v.put(MediaStore.Video.Media.IS_PENDING, 0);
             ctx.getContentResolver().update(uri, v, null, null);
-            return fileName;
+            // MediaStore renames a duplicate ("Name (1).mp4"). Return the
+            // actual stored name so the app can find, play and delete it.
+            String actual = fileName;
+            try (Cursor c = ctx.getContentResolver().query(uri,
+                    new String[]{MediaStore.Video.Media.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    String n = c.getString(0);
+                    if (n != null && !n.isEmpty()) actual = n;
+                }
+            } catch (Exception ignored) {}
+            return actual;
         }
         File outDir = publicDir(dir);
         if (!outDir.exists() && !outDir.mkdirs()) throw new IOException("Could not create " + outDir.getAbsolutePath());
         File out = new File(outDir, fileName);
+        // Never overwrite an existing file (e.g. a user's file with the same
+        // name). Pick the next free "Name (n).ext" instead.
+        if (out.exists()) {
+            String base = fileName.replaceFirst("\\.(mp4|ts)$", "");
+            String dotExt = fileName.substring(base.length());
+            int n = 1;
+            while (out.exists()) {
+                out = new File(outDir, base + " (" + n + ")" + dotExt);
+                n++;
+            }
+        }
         try (FileOutputStream os = new FileOutputStream(out)) { copy(src, os); }
-        return fileName;
+        return out.getName();
     }
 
     /** Delete leftover downloader temp files ('.part' downloads and '.mp4'
@@ -796,12 +1100,14 @@ final class Downloader {
      *  MPEG4Writer aborts the whole process on some devices). Only H.264/HEVC
      *  video + AAC audio are muxed; anything else throws and the caller keeps
      *  the raw .ts, so the download still succeeds. */
-    private File remuxToMp4(File ts) throws Exception {
+    private File remuxToMp4(File ts, File audioTs) throws Exception {
         File out = new File(ctx.getCacheDir(), ts.getName().replace(".part", "") + ".mp4");
         String tsPath = ts.getAbsolutePath();
+        String audioPath = tsPath;
         MediaExtractor probe = new MediaExtractor();
         MediaFormat videoFmt = null, audioFmt = null;
         int videoTrack = -1, audioTrack = -1;
+        String embeddedUnsupportedAudio = null;
         try {
             probe.setDataSource(tsPath);
             for (int i = 0; i < probe.getTrackCount(); i++) {
@@ -817,12 +1123,40 @@ final class Downloader {
                     videoTrack = i;
                     videoFmt = f;
                 } else if (mime.startsWith("audio/") && audioTrack < 0) {
-                    if (!"audio/mp4a-latm".equals(mime)) throw new IOException("Unsupported audio codec " + mime);
-                    audioTrack = i;
-                    audioFmt = f;
+                    // Remember an unsupported embedded codec instead of failing
+                    // now: a separate AAC audio track may still be available.
+                    if (!"audio/mp4a-latm".equals(mime)) {
+                        if (embeddedUnsupportedAudio == null) embeddedUnsupportedAudio = mime;
+                    } else {
+                        audioTrack = i;
+                        audioFmt = f;
+                    }
                 }
             }
         } finally { probe.release(); }
+        // A separate HLS audio playlist (Miruro, some Hianime masters) is
+        // probed as the audio source when the video stream has no audio or
+        // only an unsupported embedded audio codec.
+        boolean hasSeparateAudio = audioTs != null && audioTs.exists() && audioTs.length() > 0;
+        if (hasSeparateAudio && (audioTrack < 0 || embeddedUnsupportedAudio != null)) {
+            MediaExtractor audioProbe = new MediaExtractor();
+            try {
+                audioProbe.setDataSource(audioTs.getAbsolutePath());
+                for (int i = 0; i < audioProbe.getTrackCount(); i++) {
+                    MediaFormat f = audioProbe.getTrackFormat(i);
+                    String mime = f.getString(MediaFormat.KEY_MIME);
+                    if (mime != null && mime.startsWith("audio/")) {
+                        if (!"audio/mp4a-latm".equals(mime)) throw new IOException("Unsupported audio codec " + mime);
+                        audioTrack = i;
+                        audioFmt = f;
+                        audioPath = audioTs.getAbsolutePath();
+                        break;
+                    }
+                }
+            } finally { audioProbe.release(); }
+        }
+        if (audioTrack < 0 && embeddedUnsupportedAudio != null)
+            throw new IOException("Unsupported audio codec " + embeddedUnsupportedAudio);
         if (videoTrack < 0) throw new IOException("No muxable video track in stream");
 
         try (Muxer muxer = new Mp4Muxer.Builder(
@@ -896,7 +1230,7 @@ final class Downloader {
                     // ADTS header is ground truth for rate/channels (Android's
                     // extractor can report a wrong/absent rate). Fall back to
                     // the format's values when it can't be parsed.
-                    long[] adts = peekAdtsRateChannels(tsPath, audioTrack);
+                    long[] adts = peekAdtsRateChannels(audioPath, audioTrack);
                     if (adts != null) { aRate = (int) adts[0]; aCh = (int) adts[1]; }
                     if (aRate <= 0 || aCh <= 0)
                         throw new IOException("Audio stream has no codec config");
@@ -911,7 +1245,7 @@ final class Downloader {
                 audioTrackId = muxer.addTrack(audioFormat);
             }
             boolean wroteVideo = writeTrackToMuxer(tsPath, videoTrack, muxer, videoTrackId, true) > 0;
-            boolean wroteAudio = audioTrackId < 0 || writeTrackToMuxer(tsPath, audioTrack, muxer, audioTrackId, false) > 0;
+            boolean wroteAudio = audioTrackId < 0 || writeTrackToMuxer(audioPath, audioTrack, muxer, audioTrackId, false) > 0;
             if (!wroteVideo || !wroteAudio || out.length() <= 0) throw new IOException("Stream could not be muxed to mp4");
         } catch (Throwable t) {
             // Any failure — including an Error mid-write — must not leave the
@@ -1085,19 +1419,19 @@ final class Downloader {
 
     // -http
 
-    private String fetchText(String url, String referer) throws IOException {
-        return new String(fetchBytes(url, referer), StandardCharsets.UTF_8);
+    private String fetchText(String url, String referer, String origin) throws IOException {
+        return new String(fetchBytes(url, referer, origin), StandardCharsets.UTF_8);
     }
 
     /** Fetches one segment, retrying transient failures with exponential
      *  backoff (1s, 2s, 4s, 8s, 8s). A flaky CDN or a short network drop must
      *  not kill a whole episode; permanent statuses (403/404/410 …) are not
      *  retried, since they would fail identically every time. */
-    private byte[] fetchSegment(String url, String referer) throws IOException {
+    private byte[] fetchSegment(String url, String referer, String origin) throws IOException {
         final int attempts = 6;
         IOException last = null;
         for (int attempt = 0; attempt < attempts; attempt++) {
-            try { return fetchBytes(url, referer); }
+            try { return fetchBytes(url, referer, origin); }
             catch (IOException e) {
                 last = e;
                 if (e instanceof HttpStatusException && !((HttpStatusException) e).transientStatus()) throw e;
@@ -1109,7 +1443,7 @@ final class Downloader {
         throw last;
     }
 
-    private byte[] fetchBytes(String url, String referer) throws IOException {
+    private byte[] fetchBytes(String url, String referer, String origin) throws IOException {
         URL parsed = new URL(url);
         if (!"http".equalsIgnoreCase(parsed.getProtocol()) && !"https".equalsIgnoreCase(parsed.getProtocol()))
             throw new IOException("Unsupported protocol: " + parsed.getProtocol());
@@ -1120,6 +1454,7 @@ final class Downloader {
         c.setRequestProperty("User-Agent", UA);
         c.setRequestProperty("Accept", "*/*");
         if (referer != null && !referer.isEmpty()) c.setRequestProperty("Referer", referer);
+        if (origin != null && !origin.isEmpty()) c.setRequestProperty("Origin", origin);
         try {
             int code = c.getResponseCode();
             if (code >= 400) throw new HttpStatusException(code);
@@ -1158,7 +1493,8 @@ final class Downloader {
             if (m == null) continue;
             if (m.startsWith("No playable segments")
                 || m.startsWith("This stream's format can't be downloaded")
-                || m.startsWith("Unsupported ")) return false;
+                || m.startsWith("Unsupported ")
+                || m.startsWith("Could not mux audio and video")) return false;
         }
         return true;
     }

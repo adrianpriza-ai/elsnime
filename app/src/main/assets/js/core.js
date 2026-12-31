@@ -216,15 +216,20 @@ async function renderFollowing() {
 }
 
 async function openFollowedAnime(animeId) {
-  // Try to get the full anime details through search
   const follows = await api.get('/api/follows').catch(() => []);
   const f = Array.isArray(follows) ? follows.find(x => String(x.anime_id) === String(animeId)) : null;
-  if (f && f.anilist_json) {
-    try {
-      const al = JSON.parse(f.anilist_json);
-      openAnime({ id: animeId, title: f.anime_title, thumbnail: f.thumbnail, anilist: al });
+  if (f) {
+    let al = null;
+    if (f.anilist_json) {
+      try { al = JSON.parse(f.anilist_json) || {}; } catch (_) {}
+    }
+    // Use the saved id (old bare Hianime/AniDB ids route by provider) even
+    // when no cached AniList details were stored with the follow.
+    const hasPlayableId = animeId && !String(animeId).startsWith('al-');
+    if (hasPlayableId || al) {
+      openAnime({ id: animeId, title: f.anime_title, thumbnail: f.thumbnail, anilist: al || {} });
       return;
-    } catch (_) {}
+    }
   }
   // No cached details: open instantly with what we have (static skeleton) and
   // search for a playable entry in the background.
@@ -318,7 +323,7 @@ function playInMpvNative(animeId, episode, type) {
   return api.get(`/api/stream?id=${encodeURIComponent(animeId)}&episode=${encodeURIComponent(episode)}&type=${type}`)
     .then(stream => {
       if (!stream || !stream.url) return { error: 'No stream available' };
-      return api.post('/api/mpv', { url: stream.raw || stream.url, referer: stream.referer || referer, user_agent: MPV_UA })
+      return api.post('/api/mpv', { url: stream.raw || stream.url, referer: stream.referer || referer, user_agent: MPV_UA, subtitle: stream.subtitleProxy || stream.subtitle || '' })
         .then(res => ({ url: stream.url, raw: stream.raw || stream.url, type: stream.type, ...res }));
     })
     .catch(() => ({ error: 'Failed to launch MPV' }));
@@ -329,15 +334,15 @@ function playInMpvNative(animeId, episode, type) {
 // involved. The referer/UA flags are irrelevant for the local server. mime is
 // the container type (video/mp4 or video/mp2t): mpv-android's intent filter
 // requires a video/* type when the URL has no file extension.
-function playInMpvUrlNative(url, title, mime) {
+function playInMpvUrlNative(url, title, mime, subtitle) {
   if (window.AndroidApi) {
     return new Promise(resolve => {
       const id = String(++androidRequestId);
       androidRequests.set(id, resolve);
-      window.AndroidApi.playInMpvUrl(id, url, title, mime || 'video/mp4');
+      window.AndroidApi.playInMpvUrl(id, url, title, mime || 'video/mp4', subtitle || '');
     });
   }
-  return api.post('/api/mpv', { url, referer: '', user_agent: '' })
+  return api.post('/api/mpv', { url, referer: '', user_agent: '', subtitle: subtitle || '' })
     .then(res => ({ ...(res || {}) }))
     .catch(() => ({ error: 'Failed to launch MPV' }));
 }
@@ -368,6 +373,28 @@ function shrinkPosterUrl(url, small) {
     return u.replace('/cover/large/', '/cover/small/').replace('/cover/medium/', '/cover/small/');
   }
   return u.replace('/cover/large/', '/cover/medium/');
+}
+
+// A shrunken cover can 404 while the bigger file exists (AniList generates the
+// smaller sizes with a delay after a show is added), so a poster can vanish for
+// one show only. Step up small -> medium -> large, one try each. Large has no
+// bigger file, so a failed large falls through to hiding.
+// hide picks what happens then: visibility (default), display, opacity or
+// background.
+function posterFallback(el, hide) {
+  const src = String(el.getAttribute('src') || '');
+  if (src.indexOf('/cover/small/') !== -1) {
+    el.src = src.replace('/cover/small/', '/cover/medium/');
+    return;
+  }
+  if (src.indexOf('/cover/medium/') !== -1) {
+    el.src = src.replace('/cover/medium/', '/cover/large/');
+    return;
+  }
+  if (hide === 'display') el.style.display = 'none';
+  else if (hide === 'opacity') el.style.opacity = 0;
+  else if (hide === 'background') el.style.background = 'var(--bg-secondary)';
+  else el.style.visibility = 'hidden';
 }
 
 // Pick the best low-data cover from an AniList object with a fallback URL.
@@ -411,9 +438,14 @@ function animeCardHTML(r, highlight, rank) {
   // by title+format through openByTitle, which keeps the full anilist context.
   const action = r.id ? `openCatalogCard('${cardId}')` : `openByTitle('${cardId}')`;
   const badge = rank ? `<span class="card-rank">#${rank}</span>` : '';
+  // No poster URL means no <img>: an empty src would request the page itself
+  // and fail, and the card box already has a background colour.
+  const poster = img
+    ? `<img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="posterFallback(this)">`
+    : '';
   return `<div class="anime-card" onclick="${action}">
     <div class="card-poster-wrap">
-      <img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="this.style.visibility='hidden'">
+      ${poster}
       ${badge}
     </div>
     <div class="card-info">
@@ -511,7 +543,7 @@ function attachRailNav(rail) {
 //  Settings 
 const DEFAULT_SETTINGS = {
   theme: 'auto',
-  source: 'hianime',
+  source: 'miruro',
   player: 'web',
   sub_lang: 'sub',
   aniskip: 'on',

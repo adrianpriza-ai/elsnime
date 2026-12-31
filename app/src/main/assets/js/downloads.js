@@ -21,6 +21,25 @@ function sanitizeTitle(t) {
 }
 function episodeFileName(animeTitle, episode) { return sanitizeTitle(animeTitle) + ' - Episode ' + episode; }
 
+// Returns the stored file name for an episode. MediaStore may rename a
+// duplicate to "Name (1).mp4"; accept that form too so the episode is still
+// recognized, can be played and can be deleted.
+function findDownloadedFile(animeTitle, episode) {
+  const base = episodeFileName(animeTitle, episode);
+  if (S.downloadFiles.has(base + '.mp4')) return base + '.mp4';
+  if (S.downloadFiles.has(base + '.ts')) return base + '.ts';
+  for (const f of S.downloadFiles) {
+    if (typeof f !== 'string' || !f.startsWith(base + ' (')) continue;
+    const rest = f.slice(base.length + 2);
+    const close = rest.indexOf(')');
+    if (close <= 0) continue;
+    if (!/^\d+$/.test(rest.slice(0, close))) continue;
+    const tail = rest.slice(close + 1);
+    if (tail === '.mp4' || tail === '.ts') return f;
+  }
+  return '';
+}
+
 function animeDisplayTitle() {
   const al = (S.anime && S.anime.anilist) || {};
   return (al.title && (al.title.english || al.title.romaji)) || (S.anime && S.anime.title) || 'Anime';
@@ -64,11 +83,11 @@ function cancelDownloadNative(animeId, episode) {
     window.AndroidApi.cancelDownload(id, String(animeId), String(episode));
   });
 }
-function removeDownloadNative(animeId, animeTitle, episode) {
+function removeDownloadNative(animeId, animeTitle, episode, fileName) {
   return new Promise(resolve => {
     const id = String(++androidRequestId);
     androidRequests.set(id, resolve);
-    window.AndroidApi.removeDownload(id, String(animeId), animeTitle, String(episode));
+    window.AndroidApi.removeDownload(id, String(animeId), animeTitle, String(episode), String(fileName || ''));
   });
 }
 function listDownloadsNative() {
@@ -117,7 +136,7 @@ async function requestDownload(animeId, animeTitle, episode, type, opts = {}) {
   const quality = downloadQuality(); // honors the separate download quality setting
   const file = episodeFileName(animeTitle, episode);
   const existing = findDownload(animeId, episode);
-  if (S.downloadFiles.has(file + '.mp4') || S.downloadFiles.has(file + '.ts')) {
+  if (findDownloadedFile(animeTitle, episode)) {
     if (!opts.silent) showToast('Episode already downloaded', 'info');
     return;
   }
@@ -189,8 +208,7 @@ async function downloadSeries() {
   if (!ok) return;
   let started = 0;
   for (const ep of S.episodes) {
-    const file = episodeFileName(title, ep);
-    if (S.downloadFiles.has(file + '.mp4') || S.downloadFiles.has(file + '.ts')) continue;
+    if (findDownloadedFile(title, ep)) continue;
     const dl = findDownload(S.anime.id, ep);
     if (dl && DOWNLOAD_ACTIVE.includes(dl.state)) continue;
     await requestDownload(S.anime.id, title, ep, S.translation, { silent: true });
@@ -208,7 +226,7 @@ async function toggleEpisodeDownload(e, ep) {
   const title = animeDisplayTitle();
   const dl = findDownload(S.anime.id, ep);
   const file = episodeFileName(title, ep);
-  const isDone = S.downloadFiles.has(file + '.mp4') || S.downloadFiles.has(file + '.ts')
+  const isDone = !!findDownloadedFile(title, ep)
     || (dl && (dl.state === 'done' || dl.state === 'exists'));
   if (isDone) {
     const ok = await showConfirm({
@@ -234,9 +252,10 @@ async function cancelDownloadByKey(animeId, episode) {
 async function deleteDownloadByKey(animeId, animeTitle, episode) {
   const entry = findDownload(animeId, episode);
   if (entry) { entry.state = 'deleting'; upsertDownload(entry); }
+  const targetFile = (entry && entry.fileName) || findDownloadedFile(animeTitle, episode);
   let ok = true;
   if (window.AndroidApi) {
-    const res = await removeDownloadNative(animeId, animeTitle, episode).catch(() => null);
+    const res = await removeDownloadNative(animeId, animeTitle, episode, targetFile).catch(() => null);
     // "File not found" means it's already gone — that's a success for cleanup.
     if (!res) ok = false;
     else if (res.error && !/not found/i.test(res.error)) ok = false;
@@ -246,9 +265,9 @@ async function deleteDownloadByKey(animeId, animeTitle, episode) {
     showToast('Could not delete the file', 'error');
     return;
   }
-  const file = episodeFileName(animeTitle, episode);
-  S.downloadFiles.delete(file + '.mp4');
-  S.downloadFiles.delete(file + '.ts');
+  const matched = findDownloadedFile(animeTitle, episode);
+  if (targetFile) S.downloadFiles.delete(targetFile);
+  if (matched) S.downloadFiles.delete(matched);
   if (entry) S.downloads = S.downloads.filter(d => d.uid !== entry.uid);
   saveDownloadsState();
   renderDownloads();
@@ -399,10 +418,10 @@ async function initDownloads() {
         if (DOWNLOAD_ACTIVE.includes(d.state) || d.state === 'cancelling' || d.state === 'deleting') {
           // Not being resumed: the partial file or record is gone. It may
           // still have finished before the page loaded — check the disk.
-          const file = episodeFileName(d.animeTitle, d.episode);
-          if (S.downloadFiles.has(file + '.mp4') || S.downloadFiles.has(file + '.ts')) {
+          const found = findDownloadedFile(d.animeTitle, d.episode);
+          if (found) {
             d.state = 'done';
-            d.fileName = S.downloadFiles.has(file + '.mp4') ? file + '.mp4' : file + '.ts';
+            d.fileName = found;
           } else {
             d.state = 'error';
             d.error = 'Interrupted — tap Retry';
@@ -460,8 +479,9 @@ function seriesGroupHTML(g) {
     <div class="dl-series-actions">
       <button class="dl-pick-btn" onclick="event.stopPropagation();openEpPicker('${sid}')">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-        Pick episodes
+        <span>Pick episodes</span>
       </button>
+      <svg class="dl-series-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
     </div>
   </div>
   <div class="dl-series-eps">${g.entries.map(downloadItemHTML).join('')}</div>
@@ -522,8 +542,7 @@ function renderEpPickerList() {
   if (!ctx || !ctx.episodes) return;
   const list = document.getElementById('ep-picker-list');
   list.innerHTML = ctx.episodes.map(ep => {
-    const file = episodeFileName(ctx.animeTitle, ep);
-    const onDevice = S.downloadFiles.has(file + '.mp4') || S.downloadFiles.has(file + '.ts');
+    const onDevice = !!findDownloadedFile(ctx.animeTitle, ep);
     const dl = findDownload(ctx.animeId, ep);
     const active = dl && DOWNLOAD_ACTIVE.includes(dl.state);
     const done = onDevice || (dl && (dl.state === 'done' || dl.state === 'exists'));
@@ -552,8 +571,7 @@ async function downloadPickedEpisodes() {
   if (!picked.length) { showToast('No episodes selected', 'info'); return; }
   let started = 0;
   for (const ep of picked) {
-    const file = episodeFileName(ctx.animeTitle, ep);
-    if (S.downloadFiles.has(file + '.mp4') || S.downloadFiles.has(file + '.ts')) continue;
+    if (findDownloadedFile(ctx.animeTitle, ep)) continue;
     const dl = findDownload(ctx.animeId, ep);
     if (dl && DOWNLOAD_ACTIVE.includes(dl.state)) continue;
     await requestDownload(ctx.animeId, ctx.animeTitle, ep, ctx.type, { silent: true, thumb: ctx.thumb });
@@ -640,9 +658,10 @@ function downloadActionsHTML(d) {
 function downloadItemHTML(d) {
   const thumb = d.thumb
     ? '<div class="dl-thumb"><img src="' + dlEsc(shrinkPosterUrl(d.thumb, true)) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></div>'
-    : '';
+    : '<div class="dl-thumb dl-thumb--empty" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></div>';
   const stateCls = (d.state === 'done' || d.state === 'exists') ? ' is-done'
     : (d.state === 'error' ? ' is-error' : '');
+  const actions = downloadActionsHTML(d);
   return '<div class="dl-item' + stateCls + '">'
     + thumb
     + '<div class="dl-main">'
@@ -651,8 +670,8 @@ function downloadItemHTML(d) {
     + '<div class="dl-sub">Episode ' + dlEsc(d.episode) + ' · ' + dlEsc(d.quality === 'auto' ? 'Best' : d.quality) + (d.fileName ? ' · ' + dlEsc(d.fileName) : '') + '</div>'
     + downloadProgressHTML(d)
     + '<div class="dl-meta">' + downloadMeta(d) + '</div>'
+    + (actions ? '<div class="dl-actions">' + actions + '</div>' : '')
     + '</div>'
-    + '<div class="dl-actions">' + downloadActionsHTML(d) + '</div>'
     + '</div>';
 }
 
@@ -660,8 +679,7 @@ function downloadItemHTML(d) {
 
 //  Episode-row + player-button state
 function episodeDownloadState(animeId, animeTitle, ep) {
-  const file = episodeFileName(animeTitle, ep);
-  if (S.downloadFiles.has(file + '.mp4') || S.downloadFiles.has(file + '.ts')) return 'done';
+  if (findDownloadedFile(animeTitle, ep)) return 'done';
   const dl = findDownload(animeId, ep);
   if (dl && DOWNLOAD_ACTIVE.includes(dl.state)) return 'active';
   if (dl && (dl.state === 'done' || dl.state === 'exists')) return 'done';

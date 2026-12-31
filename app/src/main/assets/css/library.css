@@ -61,14 +61,23 @@
 
 /*  Series-grouped downloads  */
 .dl-series {
-	border-bottom: 1px solid var(--border);
+	margin-bottom: 12px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+	transition: border-color var(--transition-fast);
+}
+
+.dl-series.open {
+	border-color: var(--accent-primary);
 }
 
 .dl-series-head {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	padding: 12px 4px;
+	padding: 12px;
 	cursor: pointer;
 	transition: background var(--transition-fast);
 }
@@ -78,10 +87,10 @@
 }
 
 .dl-series-thumb {
-	width: 44px;
+	width: 48px;
 	aspect-ratio: 2 / 3;
 	flex-shrink: 0;
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	object-fit: cover;
 	background: var(--surface-2);
 }
@@ -104,7 +113,7 @@
 	font-size: 12px;
 	font-weight: 500;
 	color: var(--text-muted);
-	margin-top: 2px;
+	margin-top: 3px;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -113,7 +122,7 @@
 .dl-series-actions {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
 	flex-shrink: 0;
 }
 
@@ -121,7 +130,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 7px 14px;
+	padding: 7px 12px;
 	border: 1px solid var(--border);
 	border-radius: 999px;
 	background: transparent;
@@ -150,33 +159,53 @@
 	stroke-linejoin: round;
 }
 
+.dl-series-chevron {
+	width: 18px;
+	height: 18px;
+	flex-shrink: 0;
+	fill: none;
+	stroke: var(--text-muted);
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	transition: transform var(--transition-fast);
+}
+
+.dl-series.open .dl-series-chevron {
+	transform: rotate(90deg);
+	stroke: var(--accent-primary);
+}
+
 .dl-series-eps {
 	display: none;
 	border-top: 1px solid var(--border);
-	margin-left: 56px;
 }
 
 .dl-series.open .dl-series-eps {
 	display: block;
 }
 
-.dl-series.open .dl-series-head {
-	background: var(--bg-hover);
-}
-
-.dl-series.open .dl-series-eps {
-	border-top: 0;
-}
-
 .dl-series-eps .dl-item {
 	margin-bottom: 0;
 	border: 0;
 	border-radius: 0;
+	padding: 12px;
+	background: transparent;
 	border-bottom: 1px solid var(--border);
 }
 
 .dl-series-eps .dl-item:last-child {
 	border-bottom: 0;
+}
+
+@media (max-width: 420px) {
+	.dl-pick-btn span {
+		display: none;
+	}
+
+	.dl-pick-btn {
+		padding: 7px;
+	}
 }
 
 /*  Episode picker dialog  */

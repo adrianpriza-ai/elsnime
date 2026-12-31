@@ -108,10 +108,10 @@
 	padding: 10px 16px;
 }
 
-/* Quality pills (Default/Stream/Download) — five options don't fit the inline
-   pill, so the slider becomes a full-width segmented grid with equal cells
-   (ID-scoped so it beats the generic .settings-row--stack .pill-slider rule
+/* Stacked pill controls become full-width segmented grids with equal cells
+   (ID-scoped so they beat the generic .settings-row--stack .pill-slider rule
    above). */
+#pill-source,
 #pill-quality,
 #pill-stream-quality,
 #pill-download-quality {
@@ -125,6 +125,12 @@
 	background: var(--surface-2);
 }
 
+/* Source has four providers; quality controls have five options. */
+#pill-source {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+#pill-source .pill-option,
 #pill-quality .pill-option,
 #pill-stream-quality .pill-option,
 #pill-download-quality .pill-option {
@@ -141,6 +147,7 @@
 
 /* :not(.active) — hovering the selected option must never replace its accent
    fill (touch WebViews stick :hover after a tap). */
+#pill-source .pill-option:not(.active):hover,
 #pill-quality .pill-option:not(.active):hover,
 #pill-stream-quality .pill-option:not(.active):hover,
 #pill-download-quality .pill-option:not(.active):hover {

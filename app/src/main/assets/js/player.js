@@ -15,6 +15,7 @@ let localPlayback = false; // playing a downloaded file, not a live stream
 let localPlaybackMeta = null; // { animeId, animeTitle, thumbnail, episode }
 let localPlaybackUrl = null;  // http://127.0.0.1:PORT/token served by the app
 let localPlaybackMime = 'video/mp4'; // container type of the active download
+let localPlaybackSubtitle = null; // loopback VTT URL saved with the download
 
 //  Resume: saved-progress pickup when an episode is reopened. Don't offer it
 //  for the opening seconds, and treat anything within RESUME_TAIL_SECONDS of
@@ -258,6 +259,7 @@ async function playLocalFile(res, dl) {
   } : null;
   localPlaybackUrl = res.url || null;
   localPlaybackMime = res.ext === 'ts' ? 'video/mp2t' : 'video/mp4';
+  localPlaybackSubtitle = res.subtitle || null;
   const name = res.fileName || 'Downloaded file';
   document.getElementById('player-title').innerHTML = '<span id="player-ep-label">' + name + '</span>';
   document.getElementById('player-error').style.display = 'none';
@@ -277,7 +279,7 @@ async function playLocalFile(res, dl) {
   // Pick up where the user left off (history is keyed by this download's anime
   // id + episode, which may differ from whatever anime is in S.anime).
   const resumeAt = dl ? await savedResumePositionFor(dl.animeId, dl.episode) : 0;
-  loadStream(res.url + (res.ext === 'ts' ? '.m3u8' : ''), res.ext === 'ts' ? 'hls' : 'mp4', null, null, resumeAt);
+  loadStream(res.url + (res.ext === 'ts' ? '.m3u8' : ''), res.ext === 'ts' ? 'hls' : 'mp4', null, null, resumeAt, localPlaybackSubtitle);
 }
 
 async function startWebPlayer(stream, ep) {
@@ -289,13 +291,14 @@ async function startWebPlayer(stream, ep) {
   // history row, so reopening an episode picks up where the user left off.
   const resumeAt = await savedResumePosition(ep);
   const playbackUrl = stream.proxy || stream.url;
-  loadStream(playbackUrl, stream.type || null, stream.proxy || stream.master || null, stream.referer || null, resumeAt);
+  const subtitle = stream.subtitleProxy || stream.subtitle || null;
+  loadStream(playbackUrl, stream.type || null, stream.proxy || stream.master || null, stream.referer || null, resumeAt, subtitle);
   loadSkipTimes(ep); // AniSkip: fire-and-forget (no data → silent)
   // force=true: create the history row immediately instead of waiting for a flush
   saveProgress(ep, 0, 0, true);
 }
 
-function loadStream(url, type, master, referer, resumeAt) {
+function loadStream(url, type, master, referer, resumeAt, subtitle) {
   // Forget the previous episode's save cadence so a resume-seek isn't mistaken
   // for an unchanged position (and skipped) on the first timeupdate.
   progressSaveState = { at: 0, progress: 0 };
@@ -319,7 +322,6 @@ function loadStream(url, type, master, referer, resumeAt) {
   }
   // Drop any leftover src/poster from a previous episode before the new load.
   try { v.removeAttribute('src'); v.removeAttribute('poster'); v.load(); } catch (e) {}
-
   // Cover art as the poster: the box shows it while the stream loads
   // instead of a blank black rectangle (same image as the channel avatar).
   const poster = lowPosterUrl(S.anime?.anilist, S.anime?.thumbnail, false);
@@ -328,9 +330,10 @@ function loadStream(url, type, master, referer, resumeAt) {
     player = new Plyr(v, {
       controls: [
         'play-large', 'play', 'progress', 'current-time', 'duration',
-        'mute', 'settings', 'fullscreen',
+        'mute', 'settings', 'captions', 'fullscreen',
       ],
       settings: ['quality', 'speed'],
+      captions: { active: true, update: true },
       // The Quality menu is rebuilt from the real hls.js renditions once the
       // manifest parses (buildQualityMenu below); this static ladder only
       // scaffolds the settings entry so the menu exists from the start.
@@ -409,6 +412,32 @@ function loadStream(url, type, master, referer, resumeAt) {
       player.source = { type: 'video', sources: [{ src: url, type: 'application/x-mpegURL' }] };
     } else {
       player.source = { type: 'video', sources: [{ src: url }] }; // plain src: Plyr infers the type
+    }
+    // Subtitles: attach after the source is set. Plyr rebuilds the <video>
+    // element when player.source changes (>video uses a new media node), so a
+    // track added before this point would be dropped. The URL comes from the
+    // loopback proxy, which adds the provider referer/UA and CORS headers.
+    const mediaEl = player.media || v;
+    mediaEl.querySelectorAll('track').forEach(t => t.remove());
+    const audioIsDub = String(S.translation || S.settings.sub_lang || '').toLowerCase() === 'dub';
+    if (subtitle) {
+      const track = document.createElement('track');
+      track.kind = 'subtitles';
+      track.label = 'English';
+      track.srclang = 'en';
+      track.src = subtitle;
+      track.default = !audioIsDub;
+      mediaEl.appendChild(track);
+    }
+    // Turn captions on when a subtitle track is present (Plyr renders the cues
+    // in its own captions element and hides the native text track container).
+    // Dub streams keep captions off by default.
+    if (subtitle && !audioIsDub) {
+      try {
+        player.captions.active = true;
+        const track = mediaEl.textTracks && mediaEl.textTracks[0];
+        if (track) track.mode = 'showing';
+      } catch (e) {}
     }
     // Resize the player box to the video's real aspect ratio once known, so
     // there are no letterbox bars and nothing looks stretched or squished.
@@ -507,6 +536,7 @@ function stopPlayback() {
   localPlaybackMeta = null;
   localPlaybackUrl = null;
   localPlaybackMime = 'video/mp4';
+  localPlaybackSubtitle = null;
 }
 
 function showPlayerError(msg) {
@@ -578,7 +608,7 @@ async function playInMpv() {
     if (!localPlaybackUrl) { showToast('No local file to open in MPV', 'error'); return; }
     const title = (localPlaybackMeta && localPlaybackMeta.animeTitle ? localPlaybackMeta.animeTitle : 'Downloaded episode')
       + (localPlaybackMeta && localPlaybackMeta.episode ? ' - Episode ' + localPlaybackMeta.episode : '');
-    const res = await playInMpvUrlNative(localPlaybackUrl, title, localPlaybackMime);
+    const res = await playInMpvUrlNative(localPlaybackUrl, title, localPlaybackMime, localPlaybackSubtitle);
     if (res.error) showPlayerError(res.error);
     else showToast('Launched in MPV', 'success');
     return;

@@ -41,6 +41,8 @@ public class EpisodeCheckReceiver extends BroadcastReceiver {
             AnikotoScraper anikoto = new AnikotoScraper();
             // Shows discovered through the hianime fallback carry hianime: ids.
             HianimeScraper hianime = new HianimeScraper();
+            // Shows discovered through Miruro carry miruro: ids.
+            MiruroScraper miruro = new MiruroScraper();
             AniDbScraper.CacheStore store = new AniDbScraper.CacheStore() {
                 public String get(String key) { return db.cacheGet(key); }
                 public void put(String key, String value, long ttl) { db.cachePut(key, value, ttl); }
@@ -50,11 +52,15 @@ public class EpisodeCheckReceiver extends BroadcastReceiver {
             scraper.setCache(store);
             anikoto.setCache(store);
             hianime.setCache(store);
+            miruro.setCache(store);
             AniDbScraper.HttpTransport http = CronetTransport.create(context.getApplicationContext());
             scraper.setTransport(http);
             anikoto.setTransport(http);
             hianime.setTransport(http);
+            miruro.setTransport(http);
 
+            String source = "miruro";
+            try { source = MainActivity.Backend.normalizeSource(db.settings().optString("source", "miruro")); } catch (Exception ignored) {}
             JSONArray follows = db.followed();
             StringBuilder titles = new StringBuilder();
             int totalNew = 0;
@@ -68,9 +74,16 @@ public class EpisodeCheckReceiver extends BroadcastReceiver {
                 if (aid == null || aid.startsWith("al-")) continue;
                 String lastEps = f.optString("last_known_eps", "0");
                 try {
-                    JSONArray eps = HianimeScraper.owns(aid) ? hianime.episodes(aid, "sub")
+                    JSONArray eps = MiruroScraper.owns(aid) ? miruro.episodes(aid, "sub")
+                        : HianimeScraper.owns(aid) ? hianime.episodes(aid, "sub")
                         : (AnikotoScraper.owns(aid) || AnikotoScraper.ownsNumeric(aid))
-                        ? anikoto.episodes(aid, "sub") : scraper.episodes(aid, "sub");
+                        ? anikoto.episodes(aid, "sub")
+                        : !"anidb".equals(source) && HianimeScraper.isLegacyId(aid)
+                        ? (hianime.legacyOwns(aid) ? hianime.episodes(aid, "sub") : scraper.episodes(aid, "sub"))
+                        : "miruro".equals(source) ? miruro.episodes(aid, "sub")
+                        : "hianime".equals(source) ? hianime.episodes(aid, "sub")
+                        : "anikoto".equals(source) ? anikoto.episodes(aid, "sub")
+                        : scraper.episodes(aid, "sub");
                     int currentCount = eps.length();
                     int prev = 0;
                     try { prev = Integer.parseInt(lastEps); } catch (Exception ignored) {}

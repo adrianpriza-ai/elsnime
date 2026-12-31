@@ -26,10 +26,120 @@ try {
   if (window.localStorage.getItem('elsnime_search_filters_open') === '0') searchFiltersOpen = false;
 } catch (_) {}
 
-// Short-lived response cache so typing suggestions and pressing Enter reuse the
-// same network result instead of firing the request twice.
-const SEARCH_CACHE_TTL = 60000;
+// Response cache so typing suggestions and pressing Enter reuse the same
+// result instead of firing the request twice. It is also saved to
+// localStorage so the last results appear fast on a slow connection.
+const SEARCH_CACHE_TTL = 10 * 60 * 1000;
+const SEARCH_CACHE_STORAGE_KEY = 'elsnime_search_cache_v1';
 const searchCache = new Map();
+
+// Persistent filter/tag cache: genres, demographics and themes load instantly
+// from the last good response instead of waiting on the network every launch.
+const TAGS_CACHE_KEY = 'elsnime_cache_tags_v1';
+const TAGS_CACHE_TTL = 24 * 60 * 60 * 1000;
+let tagsCacheFresh = false;
+
+function readCachedTags() {
+  try {
+    const o = JSON.parse(window.localStorage.getItem(TAGS_CACHE_KEY) || 'null');
+    if (o && Array.isArray(o.tags) && o.tags.length) return o;
+  } catch (_) {}
+  return null;
+}
+function storageRemove(key) {
+  try { window.localStorage.removeItem(key); } catch (_) {}
+}
+
+// Remove the oldest entry from a stored cache object. Returns false when no
+// entry can be dropped. If the smaller rewrite still fails, remove the key so
+// the app keeps working and the space is freed.
+function pruneOldestStoredEntry(key) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return false;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') {
+      storageRemove(key);
+      return true;
+    }
+    const keys = Object.keys(obj);
+    if (!keys.length) {
+      storageRemove(key);
+      return true;
+    }
+    keys.sort((a, b) => ((obj[a] && obj[a].at) || 0) - ((obj[b] && obj[b].at) || 0));
+    delete obj[keys[0]];
+    if (Object.keys(obj).length) window.localStorage.setItem(key, JSON.stringify(obj));
+    else storageRemove(key);
+    return true;
+  } catch (_) {
+    storageRemove(key);
+    return true;
+  }
+}
+
+function writeCachedTags(tags) {
+  const value = JSON.stringify({ at: Date.now(), tags });
+  let removedOwn = false;
+  for (let i = 0; i < 64; i++) {
+    try {
+      window.localStorage.setItem(TAGS_CACHE_KEY, value);
+      return;
+    } catch (_) {
+      if (removedOwn) break;
+      if (pruneOldestStoredEntry(BROWSE_CACHE_KEY) || pruneOldestStoredEntry(SEARCH_CACHE_STORAGE_KEY)) continue;
+      storageRemove(TAGS_CACHE_KEY);
+      removedOwn = true;
+    }
+  }
+  storageRemove(TAGS_CACHE_KEY);
+}
+
+// Persistent browse/search result cache (10 min fresh, also a fallback when
+// the network fails).
+const BROWSE_CACHE_KEY = 'elsnime_cache_browse_v1';
+const BROWSE_CACHE_TTL = 10 * 60 * 1000;
+const BROWSE_CACHE_MAX = 30;
+
+function readBrowseCache() {
+  try {
+    const o = JSON.parse(window.localStorage.getItem(BROWSE_CACHE_KEY) || '{}');
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+  } catch (_) { return {}; }
+}
+function getCachedBrowse(path) {
+  const hit = readBrowseCache()[path];
+  if (!hit || !hit.data || !Array.isArray(hit.data.results)) return null;
+  return { data: hit.data, fresh: Date.now() - (hit.at || 0) < BROWSE_CACHE_TTL };
+}
+function setCachedBrowse(path, data) {
+  if (!data || data.error || !Array.isArray(data.results)) return;
+  const map = readBrowseCache();
+  map[path] = { at: Date.now(), data };
+  const keys = Object.keys(map);
+  if (keys.length > BROWSE_CACHE_MAX) {
+    keys.sort((a, b) => ((map[a] && map[a].at) || 0) - ((map[b] && map[b].at) || 0));
+    for (let i = 0; i < keys.length - BROWSE_CACHE_MAX; i++) delete map[keys[i]];
+  }
+  let cleared = false;
+  while (Object.keys(map).length) {
+    try {
+      window.localStorage.setItem(BROWSE_CACHE_KEY, JSON.stringify(map));
+      return;
+    } catch (_) {
+      const entries = Object.keys(map);
+      if (entries.length > 1) {
+        entries.sort((a, b) => ((map[a] && map[a].at) || 0) - ((map[b] && map[b].at) || 0));
+        delete map[entries.find(k => k !== path) || entries[0]];
+        continue;
+      }
+      if (cleared) break;
+      storageRemove(BROWSE_CACHE_KEY);
+      cleared = true;
+    }
+  }
+  storageRemove(BROWSE_CACHE_KEY);
+}
 
 const DEFAULT_SEARCH_FILTERS = {
   sort: 'relevance',
@@ -343,7 +453,7 @@ function searchPopItemHTML(r, index) {
     ? `<span class="search-pop__rating">★ ${escapeHTML((meta.score / 10).toFixed(1))}</span>`
     : '';
   const thumb = img
-    ? `<span class="search-pop__thumb"><img src="${img}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></span>`
+    ? `<span class="search-pop__thumb"><img src="${img}" alt="" loading="lazy" onerror="posterFallback(this)"></span>`
     : '<span class="search-pop__thumb"></span>';
   return `<li><button type="button" class="search-pop__item" onclick="openSearchSuggestion(${index})">
     ${thumb}
@@ -458,6 +568,40 @@ function setSearchCache(key, data) {
     const oldest = searchCache.keys().next().value;
     searchCache.delete(oldest);
   }
+  saveSearchCache();
+}
+
+function loadSearchCache() {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(SEARCH_CACHE_STORAGE_KEY) || '{}');
+    if (!raw || typeof raw !== 'object') return;
+    for (const [k, v] of Object.entries(raw)) {
+      if (!v || !v.at || !v.data || Date.now() - v.at >= SEARCH_CACHE_TTL) continue;
+      searchCache.set(k, v);
+    }
+  } catch (_) {}
+}
+
+function saveSearchCache() {
+  let entries = Array.from(searchCache.entries()).slice(-20);
+  let cleared = false;
+  while (entries.length) {
+    try {
+      const obj = {};
+      for (const [k, v] of entries) obj[k] = v;
+      window.localStorage.setItem(SEARCH_CACHE_STORAGE_KEY, JSON.stringify(obj));
+      return;
+    } catch (_) {
+      if (entries.length > 1) {
+        entries = entries.slice(1);
+        continue;
+      }
+      if (cleared) break;
+      storageRemove(SEARCH_CACHE_STORAGE_KEY);
+      cleared = true;
+    }
+  }
+  storageRemove(SEARCH_CACHE_STORAGE_KEY);
 }
 
 // Merge local-index matches with fresh network results. Duplicates (same
@@ -874,7 +1018,7 @@ function populateFilterOptions() {
 
 async function loadTags(force = false) {
   if (tagsLoading) return;
-  if (tagsLoaded && !force) {
+  if (tagsLoaded && !force && tagsCacheFresh) {
     populateFilterOptions();
     return;
   }
@@ -884,6 +1028,8 @@ async function loadTags(force = false) {
   if (Array.isArray(tags) && tags.length) {
     genreTags = tags;
     tagsLoaded = true;
+    tagsCacheFresh = true;
+    writeCachedTags(tags);
   } else if (!genreTags.length) {
     genreTags = FALLBACK_TAGS;
   }
@@ -1110,7 +1256,7 @@ function searchRowHTML(r, highlight) {
   const cardId = registerSearchCard(r);
   const action = r.id ? `openCatalogCard('${cardId}')` : `openByTitle('${cardId}')`;
   return `<div class="srow" role="button" tabindex="0" onclick="${action}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
-    <div class="srow-poster">${img ? `<img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="this.style.visibility='hidden'">` : ''}</div>
+    <div class="srow-poster">${img ? `<img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="posterFallback(this)">` : ''}</div>
     <div class="srow-body">
       <div class="srow-title">${highlightTitle(title, highlight)}</div>
       ${metaHTML ? `<div class="srow-meta">${metaHTML}</div>` : ''}
@@ -1192,7 +1338,7 @@ function renderSearchFailure(message) {
 }
 
 function retrySearch() {
-  loadBrowse();
+  loadBrowse(true);
 }
 
 function renderSearchPager() {
@@ -1300,7 +1446,7 @@ function sortLocalResults(list) {
   return out;
 }
 
-async function loadBrowse() {
+async function loadBrowse(force = false) {
   clearTimeout(queryReloadTimer);
   queryReloadTimer = null;
   const seq = ++browseSeq;
@@ -1320,12 +1466,36 @@ async function loadBrowse() {
     renderSearchPager();
     return;
   }
+  const path = buildBrowsePath();
+  const cached = force ? null : getCachedBrowse(path);
+  if (cached && cached.fresh) {
+    if (seq !== browseSeq) return;
+    browseResults = filterAdultItems(cached.data.results);
+    browseTotal = Number(cached.data.total) || browseResults.length;
+    browseLastPage = Math.max(searchFilters.page, Number(cached.data.lastPage) || Math.max(1, Math.ceil(browseTotal / (Number(cached.data.perPage) || 24))));
+    browseHasNext = !!cached.data.hasNext;
+    if (searchInput && searchInput.value.trim() && browseResults.length) {
+      addRecentSearch(searchInput.value.trim());
+    }
+    renderSearchResults();
+    renderSearchPager();
+    return;
+  }
   if (count) count.textContent = 'Searching…';
   if (el) el.innerHTML = '<div class="section-title searching"><span class="searching-dot"></span>Searching…</div>' + searchSkeletonHTML();
-  const path = buildBrowsePath();
   const data = await api.get(path).catch(() => null);
   if (seq !== browseSeq) return;
   if (!data || data.error || !Array.isArray(data.results)) {
+    if (cached && cached.data && Array.isArray(cached.data.results)) {
+      browseResults = filterAdultItems(cached.data.results);
+      browseTotal = Number(cached.data.total) || browseResults.length;
+      browseLastPage = Math.max(searchFilters.page, Number(cached.data.lastPage) || 1);
+      browseHasNext = !!cached.data.hasNext;
+      setResultsNote('Showing saved results — the network request failed.', true);
+      renderSearchResults();
+      renderSearchPager();
+      return;
+    }
     const q = searchInput ? searchInput.value.trim() : '';
     let local = null;
     if (q) {
@@ -1346,6 +1516,7 @@ async function loadBrowse() {
     renderSearchFailure(data && data.error ? String(data.error) : 'network request failed');
     return;
   }
+  setCachedBrowse(path, data);
   browseResults = filterAdultItems(data.results);
   browseTotal = Number(data.total) || browseResults.length;
   browseLastPage = Math.max(searchFilters.page, Number(data.lastPage) || Math.max(1, Math.ceil(browseTotal / (Number(data.perPage) || 24))));
@@ -1357,13 +1528,53 @@ async function loadBrowse() {
   renderSearchPager();
 }
 
-function feelingLucky() {
-  if (!browseResults.length) {
-    showToast('No results to pick', 'info');
+// Pick a random, less-known title that still obeys the current search text
+// and every active filter (genre, 18+, format, year, status, ...). It looks at
+// the tail pages of the filtered result set instead of page 1 (the popular
+// titles), so it finds obscure shows rather than the highest rated ones.
+let luckyBusy = false;
+async function feelingLucky() {
+  if (luckyBusy) return;
+  if (hasInvalidFilterRange()) {
+    showToast('Check the filter ranges first', 'info');
     return;
   }
-  const pick = browseResults[Math.floor(Math.random() * browseResults.length)];
-  openSearchCard(pick);
+  luckyBusy = true;
+  const btn = document.querySelector('.filter-action[onclick="feelingLucky()"]');
+  if (btn) btn.disabled = true;
+  const prevPage = searchFilters.page;
+  try {
+    readSearchFilterControls();
+    searchFilters.page = 1;
+    const first = await api.get(buildBrowsePath()).catch(() => null);
+    if (!first || first.error || !Array.isArray(first.results)) {
+      showToast('Could not load results for these filters', 'error');
+      return;
+    }
+    const lastPage = Math.max(1, Number(first.lastPage) || 1);
+    // Prefer the last 40% of pages: older / less popular titles.
+    const startPage = lastPage > 2 ? Math.max(1, Math.ceil(lastPage * 0.6)) : 1;
+    const pickPage = startPage + Math.floor(Math.random() * (lastPage - startPage + 1));
+    let pool = filterAdultItems(first.results || []);
+    if (pickPage !== 1) {
+      searchFilters.page = pickPage;
+      const pageData = await api.get(buildBrowsePath()).catch(() => null);
+      if (pageData && !pageData.error && Array.isArray(pageData.results)) {
+        const pagePool = filterAdultItems(pageData.results);
+        if (pagePool.length) pool = pagePool;
+      }
+    }
+    if (!pool.length) {
+      showToast('No results match these filters', 'info');
+      return;
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    openSearchCard(pick);
+  } finally {
+    searchFilters.page = prevPage;
+    luckyBusy = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 //  Wiring 
@@ -1374,13 +1585,19 @@ window.__ensureSearchResults = function ensureSearchResults() {
 
 window.__refreshSearch = async function refreshSearch() {
   searchCache.clear();
+  tagsCacheFresh = false;
+  try {
+    window.localStorage.removeItem(SEARCH_CACHE_STORAGE_KEY);
+    window.localStorage.removeItem(BROWSE_CACHE_KEY);
+    window.localStorage.removeItem(TAGS_CACHE_KEY);
+  } catch (_) {}
   clearTimeout(searchTimer);
   clearTimeout(queryReloadTimer);
   clearTimeout(searchFilterTimer);
   searchPopSeq++;
   closeSearchPop();
   await loadTags(true);
-  await loadBrowse();
+  await loadBrowse(true);
 };
 
 window.__closeSearchFilterPopover = function closeSearchFilterPopover() {
@@ -1392,6 +1609,14 @@ window.__closeSearchFilterPopover = function closeSearchFilterPopover() {
 window.__initSearch = function initSearch() {
   searchInput = document.getElementById('search-input');
   if (!searchInput) return;
+  loadSearchCache();
+  const cachedTags = readCachedTags();
+  if (cachedTags) {
+    genreTags = cachedTags.tags;
+    tagsLoaded = true;
+    tagsCacheFresh = Date.now() - (cachedTags.at || 0) < TAGS_CACHE_TTL;
+    refreshUnsupportedTagNames();
+  }
   buildCustomFilterMenus();
   try {
     if (window.localStorage.getItem('elsnime_search_filters_open') === '0') searchFiltersOpen = false;
@@ -1400,6 +1625,7 @@ window.__initSearch = function initSearch() {
   updateSearchViewToggle();
   renderRecentSearches();
   populateFilterOptions();
+  loadTags(false);
 
   searchInput.addEventListener('input', e => {
     clearTimeout(searchTimer);

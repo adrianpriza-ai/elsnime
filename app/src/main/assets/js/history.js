@@ -148,7 +148,7 @@ async function loadHistory() {
     const pct = h.duration > 0 ? Math.min(100, (h.progress / h.duration) * 100).toFixed(1) : 0;
     const ago = timeAgo(g.last_watched);
     return `<div class="history-card" data-anime="${escapeHTML(g.anime_id)}" onclick="resumeFromHistory(this.dataset.anime)">
-      <img class="history-thumb" src="${escapeHTML(shrinkPosterUrl(h.thumbnail, true))}" alt="" onerror="this.style.background='var(--bg-secondary)'">
+      <img class="history-thumb" src="${escapeHTML(shrinkPosterUrl(h.thumbnail, true))}" alt="" onerror="posterFallback(this, 'background')">
       <div class="history-info">
         <div>
           <div class="history-title">${escapeHTML(g.anime_title)}</div>
@@ -181,19 +181,24 @@ async function resumeFromHistory(animeId) {
     b.last_watched > a.last_watched ||
     (b.last_watched === a.last_watched && episodeNum(b.episode) > episodeNum(a.episode)) ? b : a);
 
-  // Open the detail view instantly with the history card's data — the episode
-  // list shows a static skeleton while the playable AniDB entry is looked up
-  // in the background (no waiting on a slow connection).
-  openAnime({ id: null, title: latest.anime_title, thumbnail: latest.thumbnail, anilist: {} });
-  const token = openAnimeToken;
-  const playable = await findPlayableAnime(latest.anime_title);
-  if (token !== openAnimeToken || !document.getElementById('view-detail').classList.contains('active')) return;
-  if (!playable) {
-    showEpisodeError('No AniDB entry could be matched for this title. Try searching for it manually.');
-    return;
+  // Open with the saved id so old Hianime/AniDB records still use their own
+  // provider when the active source is Miruro. AniList-only ids cannot play.
+  const savedId = latest.anime_id && !String(latest.anime_id).startsWith('al-')
+    ? String(latest.anime_id) : null;
+  if (savedId) {
+    await openAnime({ id: savedId, title: latest.anime_title, thumbnail: latest.thumbnail, anilist: {} });
+  } else {
+    // No playable id: open instantly and resolve the title in the background.
+    openAnime({ id: null, title: latest.anime_title, thumbnail: latest.thumbnail, anilist: {} });
+    const token = openAnimeToken;
+    const playable = await findPlayableAnime(latest.anime_title);
+    if (token !== openAnimeToken || !document.getElementById('view-detail').classList.contains('active')) return;
+    if (!playable) {
+      showEpisodeError('No AniDB entry could be matched for this title. Try searching for it manually.');
+      return;
+    }
+    await openAnime(playable);
   }
-
-  await openAnime(playable);
 
   // Resume the latest episode; when it was marked as watched (a watched-through
   // boundary), continue from the next episode instead.

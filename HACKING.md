@@ -284,10 +284,12 @@ void cacheClearPrefix(String prefix) {
 
 **Prefix mappings (`js/boot.js`):**
 
-- **Home tab**: Clears `"trending"`
-- **Search (no query)**: Clears `"trending,tags,tag|"`
+- **Home tab**: Clears `"trending,alltime,upcoming,newepisodes"`
+- **Search (no query)**: Clears `"trending,tags2,anidb-search|,browse|"`
 - **Search (with query)**: Clears `"anidb-search|,anidb-resolve|"`
 - **History tab**: No cache invalidation needed.
+
+The backend maps shared prefixes to each source's own cache keys: `anidb-search|` also clears `miruro-search|`, `hianime-search|`, and `ak-search|`; `anidb-episodes|` also clears `miruro-episodes|`, `hianime-episodes|`, and `ak-series|`; `trending` also clears `miruro-trending` and `ak-recent`; `alltime` also clears `miruro-popular`.
 
 ---
 

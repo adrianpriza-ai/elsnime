@@ -42,8 +42,6 @@ public final class AnikotoScraper {
     private volatile AniDbScraper.HttpTransport transport = AniDbScraper.HttpUrlConnectionTransport.INSTANCE;
     public void setCache(AniDbScraper.CacheStore store){cache=store;}
     public void setTransport(AniDbScraper.HttpTransport t){if(t!=null)transport=t;}
-    public void clearCache(){AniDbScraper.CacheStore c=cache;if(c!=null)c.clear();}
-    public void clearCachePrefix(String prefix){AniDbScraper.CacheStore c=cache;if(c!=null)c.clearPrefix(prefix);}
 
     /** True when a show id came from this provider and must be served by it
      *  (anidb.app can't decode these ids). Pure-numeric ids are the ani-cli
@@ -57,6 +55,21 @@ public final class AnikotoScraper {
         String q=query==null?"":query.trim();
         if(q.isEmpty())throw new IOException("Empty search query");
         return cachedArray("ak-search|"+q.toLowerCase(Locale.US),TTL_DAY,()->searchUncached(q));
+    }
+
+    /** Latest catalog entries as cards, for the Home/Trending feeds when
+     *  Anikoto is the active source. */
+    public JSONArray recent() throws Exception {
+        return cachedArray("ak-recent",TTL_HOUR,()->{
+            JSONObject root=json(request("GET",API+"/recent-anime?page=1&per_page=40",null,API,API));
+            JSONArray items=findArray(root);
+            JSONArray out=new JSONArray();
+            for(int i=0;i<items.length();i++){
+                JSONObject item=items.optJSONObject(i);if(item==null)continue;
+                JSONObject c=fromRecent(item);if(c!=null)out.put(c);
+            }
+            return out;
+        });
     }
 
     private JSONArray searchUncached(String query) throws Exception {
@@ -161,6 +174,8 @@ public final class AnikotoScraper {
         String malId=firstOf(item,"idMal","mal_id");
         JSONObject id=newId(anilistId,malId,anikotoId,title,episodes);
         JSONObject out=new JSONObject().put("id",encodeId(id)).put("title",title).put("raw_title",title).put("episodes",episodes);
+        String poster=valueString(item.opt("poster"));
+        if(poster!=null&&!poster.isEmpty())out.put("thumbnail",poster);
         if(item.optBoolean("isAdult",item.optBoolean("is_adult",false)))
             out.put("anilist",new JSONObject().put("isAdult",true));
         return out;

@@ -36,6 +36,7 @@
 
 .dl-item {
 	display: flex;
+	align-items: flex-start;
 	gap: 12px;
 	padding: 12px;
 	margin-bottom: 10px;
@@ -44,9 +45,13 @@
 	border-radius: var(--radius-lg);
 }
 
+.dl-item.is-error {
+	border-color: var(--danger-strong);
+}
+
 .dl-thumb {
 	flex-shrink: 0;
-	width: 56px;
+	width: 52px;
 	aspect-ratio: 2 / 3;
 	border-radius: var(--radius-md);
 	overflow: hidden;
@@ -58,6 +63,23 @@
 	height: 100%;
 	object-fit: cover;
 	display: block;
+}
+
+.dl-thumb--empty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.dl-thumb--empty svg {
+	width: 20px;
+	height: 20px;
+	fill: none;
+	stroke: var(--text-muted);
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	opacity: 0.6;
 }
 
 .dl-main {
@@ -114,6 +136,11 @@
 	background: var(--danger-bg);
 }
 
+.dl-state.state-removed {
+	color: #d89b2b;
+	background: rgba(216, 155, 43, 0.12);
+}
+
 .dl-sub {
 	font-size: 12px;
 	font-weight: 500;
@@ -125,8 +152,8 @@
 }
 
 .dl-bar {
-	margin-top: 8px;
-	height: 4px;
+	margin-top: 10px;
+	height: 6px;
 	border-radius: 999px;
 	background: var(--track-bg);
 	overflow: hidden;
@@ -157,27 +184,32 @@
 	}
 }
 
+.dl-item.is-error .dl-meta {
+	color: var(--danger);
+}
+
 .dl-meta {
 	font-size: 11px;
 	color: var(--text-muted);
-	margin-top: 4px;
+	margin-top: 5px;
 	min-height: 14px;
+	line-height: 1.4;
 }
 
 .dl-actions {
-	flex-shrink: 0;
 	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	justify-content: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 10px;
 }
 
 .dl-btn {
-	padding: 6px 12px;
+	min-height: 32px;
+	padding: 6px 14px;
 	border: 1px solid var(--border);
 	border-radius: 999px;
-	background: none;
-	color: var(--text-secondary);
+	background: var(--surface-2);
+	color: var(--text-primary);
 	font-family: sans-serif;
 	font-size: 12px;
 	font-weight: 600;
@@ -185,11 +217,18 @@
 	white-space: nowrap;
 	transition:
 		background var(--transition-fast),
+		border-color var(--transition-fast),
 		color var(--transition-fast);
+}
+
+.dl-btn:disabled {
+	opacity: 0.6;
+	cursor: default;
 }
 
 .dl-btn:hover {
 	background: var(--bg-hover);
+	border-color: var(--accent-primary);
 	color: var(--text-primary);
 }
 

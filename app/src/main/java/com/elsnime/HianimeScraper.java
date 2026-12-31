@@ -21,6 +21,35 @@ public final class HianimeScraper {
     static String bareId(String showId) {
         return owns(showId) ? showId.substring(PREFIX.length()) : (showId == null ? "" : showId);
     }
+    /** Old saved ids had no provider prefix and look like slug-123. AniDB
+     *  used the same shape, so the provider is checked against the live
+     *  HiAnime slug before a bare id is sent there. */
+    private static final Pattern LEGACY_ID = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]+");
+    static boolean isLegacyId(String showId) {
+        return showId != null && !showId.startsWith("al-") && LEGACY_ID.matcher(showId).matches();
+    }
+    boolean legacyOwns(String showId) throws Exception {
+        String slug = bareId(showId);
+        if (!isLegacyId(slug)) return false;
+        AniDbScraper.CacheStore store = cache;
+        String key = "hianime-legacy|" + slug;
+        if (store != null) {
+            String hit = store.get(key);
+            if ("1".equals(hit)) return true;
+            if ("0".equals(hit)) return false;
+        }
+        // A network error must not look like "not HiAnime": that would send
+        // an old HiAnime id to AniDB with the wrong numeric id.
+        String page = request("GET", BASE + "/api/theme/episode/list/" + slug.replaceFirst("^.*-", ""), null);
+        page = page.replace("\\", "").replace("ep-item", "\nep-item");
+        Matcher m = EPISODE_ITEM.matcher(page);
+        boolean owns = false;
+        while (m.find()) {
+            if (slug.equals(m.group(3))) { owns = true; break; }
+        }
+        if (store != null) store.put(key, owns ? "1" : "0", TTL_DAY);
+        return owns;
+    }
     private static final String EMBED_KEY = "otaku-embed-v1";
     private static final long TTL_DAY = 86400L, TTL_HOUR = 3600L;
     /** Heights the CDN names its rendition directories after (see relativeRendition). */
@@ -52,8 +81,6 @@ public final class HianimeScraper {
 
     public void setCache(AniDbScraper.CacheStore value) { cache = value; }
     public void setTransport(AniDbScraper.HttpTransport value) { if (value != null) transport = value; }
-    public void clearCache() { AniDbScraper.CacheStore c = cache; if (c != null) c.clear(); }
-    public void clearCachePrefix(String prefix) { AniDbScraper.CacheStore c = cache; if (c != null) c.clearPrefix(prefix); }
 
     public JSONArray search(String query, String ignoredMode) throws Exception {
         String q = query == null ? "" : query.trim();
@@ -135,7 +162,10 @@ public final class HianimeScraper {
                 if (first.isEmpty()) first = unescape(subtitleSource.group(1));
                 if (SUBTITLE_DEFAULT.matcher(item).find()) { first = unescape(subtitleSource.group(1)); break; }
             }
-            if (!first.isEmpty()) out.put("subtitle", first);
+            if (!first.isEmpty()) {
+                out.put("subtitle", first);
+                out.put("subtitleProxy", LocalFileServer.get().registerSubtitleProxy(first, referer));
+            }
         }
         return out;
     }

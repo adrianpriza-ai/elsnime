@@ -193,7 +193,7 @@ public final class MainActivity extends Activity {
         // is already served by the loopback LocalFileServer, so mpv just opens
         // that URL — no stream scraping. mime is the container type mpv-android
         // needs to accept the extension-less loopback URL.
-        @JavascriptInterface public void playInMpvUrl(final String id,final String url,final String title,final String mime){backend.executor.execute(()->{String result=backend.playInMpvUrl(url,title,mime); view.post(()->view.evaluateJavascript("window.__androidResponse("+JSONObject.quote(id)+","+JSONObject.quote(result)+")",null));});}
+        @JavascriptInterface public void playInMpvUrl(final String id,final String url,final String title,final String mime,final String subtitle){backend.executor.execute(()->{String result=backend.playInMpvUrl(url,title,mime,subtitle); view.post(()->view.evaluateJavascript("window.__androidResponse("+JSONObject.quote(id)+","+JSONObject.quote(result)+")",null));});}
         // Plyr fallback fullscreen state (called from player.js on
         // enterfullscreen/exitfullscreen): hide the system bars + rotate to
         // landscape for the duration, restore on exit. The last requested
@@ -231,7 +231,7 @@ public final class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public void cancelDownload(final String id,final String animeId,final String episode){backend.executor.execute(()->{backend.cancelDownload(animeId,episode);view.post(()->view.evaluateJavascript("window.__androidResponse("+JSONObject.quote(id)+","+JSONObject.quote("{\"ok\":true}")+")",null));});}
-        @JavascriptInterface public void removeDownload(final String id,final String animeId,final String animeTitle,final String episode){backend.executor.execute(()->{String result=backend.removeDownload(animeId,animeTitle,episode);view.post(()->view.evaluateJavascript("window.__androidResponse("+JSONObject.quote(id)+","+JSONObject.quote(result)+")",null));});}
+        @JavascriptInterface public void removeDownload(final String id,final String animeId,final String animeTitle,final String episode,final String fileName){backend.executor.execute(()->{String result=backend.removeDownload(animeId,animeTitle,episode,fileName);view.post(()->view.evaluateJavascript("window.__androidResponse("+JSONObject.quote(id)+","+JSONObject.quote(result)+")",null));});}
         @JavascriptInterface public void listDownloads(final String id){backend.executor.execute(()->{String result=backend.downloadsList();view.post(()->view.evaluateJavascript("window.__androidResponse("+JSONObject.quote(id)+","+JSONObject.quote(result)+")",null));});}
         // Active (possibly resumed) downloads with their last-known state — the
         // Downloads tab reconciles against this at boot, because download
@@ -248,8 +248,8 @@ public final class MainActivity extends Activity {
     }
 
     static final class Backend {
-        final ExecutorService executor=Executors.newCachedThreadPool(); final AniDbScraper scraper=new AniDbScraper(); final AnikotoScraper anikoto=new AnikotoScraper(); final HianimeScraper hianime=new HianimeScraper(); final HistoryDb db;
-        private volatile String source="hianime";
+        final ExecutorService executor=Executors.newCachedThreadPool(); final AniDbScraper scraper=new AniDbScraper(); final AnikotoScraper anikoto=new AnikotoScraper(); final HianimeScraper hianime=new HianimeScraper(); final MiruroScraper miruro=new MiruroScraper(); final HistoryDb db;
+        private volatile String source="miruro";
         // The Downloader is process-wide (static): it survives an activity
         // destroy mid-download (e.g. swipe-away + reopen), and DownloadService
         // keeps referencing the same instance to mirror progress in the
@@ -267,7 +267,7 @@ public final class MainActivity extends Activity {
         private final java.util.concurrent.ScheduledExecutorService progressTimer=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
         private volatile boolean progressFlushScheduled=false;
         private final android.content.Context appContext;
-        Backend(Context c){appContext=c.getApplicationContext();db=new HistoryDb(appContext);try{source=normalizeSource(db.settings().optString("source","hianime"));}catch(Exception ignored){}AniDbScraper.CacheStore store=new AniDbScraper.CacheStore(){
+        Backend(Context c){appContext=c.getApplicationContext();db=new HistoryDb(appContext);try{source=normalizeSource(db.settings().optString("source","miruro"));}catch(Exception ignored){}AniDbScraper.CacheStore store=new AniDbScraper.CacheStore(){
             public String get(String key){return db.cacheGet(key);}
             public void put(String key,String value,long ttl){db.cachePut(key,value,ttl);}
             public void clear(){db.cacheClear();}
@@ -276,10 +276,10 @@ public final class MainActivity extends Activity {
         // The AnikotoScraper is the fail-over provider: it shares the same
         // SQLite cache and Cronet transport so both present an identical
         // fingerprint and stay warm/cold together.
-        scraper.setCache(store);anikoto.setCache(store);hianime.setCache(store);
-        AniDbScraper.HttpTransport http=CronetTransport.create(appContext);scraper.setTransport(http);anikoto.setTransport(http);hianime.setTransport(http);
+        scraper.setCache(store);anikoto.setCache(store);hianime.setCache(store);miruro.setCache(store);
+        AniDbScraper.HttpTransport http=CronetTransport.create(appContext);scraper.setTransport(http);anikoto.setTransport(http);hianime.setTransport(http);miruro.setTransport(http);
         // Downloader pushes raw JSON events; AndroidApi forwards them to the page.
-        if(sharedDownloader==null)sharedDownloader=new Downloader(appContext,scraper,anikoto,hianime,ev->{java.util.function.Consumer<JSONObject> l=downloadListener;if(l!=null)l.accept(ev);});
+        if(sharedDownloader==null)sharedDownloader=new Downloader(appContext,scraper,anikoto,hianime,miruro,ev->{java.util.function.Consumer<JSONObject> l=downloadListener;if(l!=null)l.accept(ev);});
         downloader=sharedDownloader;
         downloader.setSource(source);
         DownloadService.attach(downloader);
@@ -305,9 +305,9 @@ public final class MainActivity extends Activity {
             }catch(Exception e){try{return new JSONObject().put("error",e.getMessage()==null?"Download failed":e.getMessage()).toString();}catch(Exception ignored){return "{\"error\":\"Download failed\"}";}}
         }
         void cancelDownload(String animeId,String episode){downloader.cancel(animeId+"|"+episode);}
-        String removeDownload(String animeId,String animeTitle,String episode){
+        String removeDownload(String animeId,String animeTitle,String episode,String fileName){
             downloader.cancel(animeId+"|"+episode);
-            try{return downloader.deleteFile(animeTitle,episode)?ok():new JSONObject().put("error","File not found").toString();}catch(Exception e){return "{\"error\":\"Delete failed\"}";}
+            try{return downloader.deleteFile(animeTitle,episode,fileName)?ok():new JSONObject().put("error","File not found").toString();}catch(Exception e){return "{\"error\":\"Delete failed\"}";}
         }
         String downloadsList(){try{return new JSONObject().put("files",downloader.listFiles()).toString();}catch(Exception e){return "{\"files\":[]}";}}
         String activeDownloads(){try{return new JSONObject().put("downloads",downloader.activeDownloads()).toString();}catch(Exception e){return "{\"downloads\":[]}";}}
@@ -329,7 +329,17 @@ public final class MainActivity extends Activity {
                 String url=LocalFileServer.get().register(token,size,ext.equals("mp4")?"video/mp4":"video/mp2t",offset->{
                     try{return downloader.openFile(dir,fileName,offset);}catch(Exception e){return null;}
                 });
-                return new JSONObject().put("url",url).put("ext",ext).put("fileName",fileName).toString();
+                JSONObject out=new JSONObject().put("url",url).put("ext",ext).put("fileName",fileName);
+                java.io.File sub=downloader.findSubtitle(dir,fileName);
+                if(sub!=null&&sub.length()>0){
+                    String subToken="sub"+(++downloadToken);
+                    final java.io.File subFile=sub;
+                    String subUrl=LocalFileServer.get().register(subToken,sub.length(),"text/vtt",offset->{
+                        try{java.io.FileInputStream in=new java.io.FileInputStream(subFile);if(offset>0)in.getChannel().position(offset);return in;}catch(Exception e){return null;}
+                    });
+                    out.put("subtitle",subUrl);
+                }
+                return out.toString();
             }catch(Exception e){try{return new JSONObject().put("error",e.getMessage()==null?"Could not open download":e.getMessage()).toString();}catch(Exception ignored){return "{\"error\":\"Could not open download\"}";}}
         }
         String clearDownloads(){try{return new JSONObject().put("deleted",downloader.deleteAll()).toString();}catch(Exception e){return "{\"error\":\"Could not clear downloads\"}";}}
@@ -382,6 +392,7 @@ public final class MainActivity extends Activity {
                 // from — mpv must present it (plus the browser UA) to load the CDN.
                 String streamReferer=stream.optString("referer",referer);
                 String audio=stream.has("proxy")?"":stream.optString("audio");
+                String subtitle=stream.optString("subtitleProxy",stream.optString("subtitle"));
                 String title=((animeTitle==null||animeTitle.isEmpty())?"Anime":animeTitle)+" - Episode "+episode;
                 out.put("url",url).put("raw",stream.optString("raw",url)).put("type",stream.opt("type"));
                 if(url.isEmpty())return out.put("error","No stream available").toString();
@@ -391,8 +402,8 @@ public final class MainActivity extends Activity {
                 // ani-cli uses. The CLI binary path is kept as a fallback for
                 // rooted setups where exec works.
                 String pkg=mpvAppPackage();
-                if(pkg!=null)launchMpvApp(url,title,streamReferer,userAgent,audio,pkg,null);
-                else if(mpvCliAvailable())launchMpv(url,title,streamReferer,userAgent,audio);
+                if(pkg!=null)launchMpvApp(url,title,streamReferer,userAgent,audio,subtitle,pkg,null);
+                else if(mpvCliAvailable())launchMpv(url,title,streamReferer,userAgent,audio,subtitle);
                 else return out.put("error","MPV is not installed. Install mpv-android (is.xyz.mpv) from the Play Store or F-Droid.").toString();
                 return out.put("ok",true).put("app",pkg!=null).toString();
             }catch(Exception e){try{return out.put("error",e.getMessage()==null?"Failed to launch MPV":e.getMessage()).toString();}catch(Exception ignored){return "{\"error\":\"Failed to launch MPV\"}";}}
@@ -401,18 +412,18 @@ public final class MainActivity extends Activity {
         // LocalFileServer, so mpv (app or CLI) just opens that URL directly. The
         // mime type is required by mpv-android's intent filter (extension-less
         // loopback URL has no file extension to match on).
-        String playInMpvUrl(String url,String title,String mime){
+        String playInMpvUrl(String url,String title,String mime,String subtitle){
             JSONObject out=new JSONObject();
             try{
                 if(url==null||url.isEmpty())return out.put("error","No file open").toString();
                 String pkg=mpvAppPackage();
-                if(pkg!=null)launchMpvApp(url,title,"","","",pkg,(mime==null||mime.isEmpty())?"video/mp4":mime);
-                else if(mpvCliAvailable())launchMpv(url,title,"","","");
+                if(pkg!=null)launchMpvApp(url,title,"","","",subtitle==null?"":subtitle,pkg,(mime==null||mime.isEmpty())?"video/mp4":mime);
+                else if(mpvCliAvailable())launchMpv(url,title,"","","",subtitle==null?"":subtitle);
                 else return out.put("error","MPV is not installed. Install mpv-android (is.xyz.mpv) from the Play Store or F-Droid.").toString();
                 return out.put("ok",true).put("app",pkg!=null).toString();
             }catch(Exception e){try{return out.put("error",e.getMessage()==null?"Failed to launch MPV":e.getMessage()).toString();}catch(Exception ignored){return "{\"error\":\"Failed to launch MPV\"}";}}
         }
-        private void launchMpv(String url,String title,String referer,String userAgent,String audio)throws Exception{
+        private void launchMpv(String url,String title,String referer,String userAgent,String audio,String subtitle)throws Exception{
             String binary=mpvCliPath();
             if(binary==null)throw new Exception("Could not launch MPV. Check if mpv is installed.");
             Process p;
@@ -420,6 +431,7 @@ public final class MainActivity extends Activity {
                 java.util.ArrayList<String> args=new java.util.ArrayList<>(java.util.Arrays.asList(binary,"--no-stdin","--tls-verify=no","--force-window=yes",
                     "--force-media-title="+sanitizeMpvArg(title),"--referrer="+sanitizeMpvArg(referer),"--user-agent="+sanitizeMpvArg(userAgent)));
                 if(audio!=null&&!audio.isEmpty())args.add("--audio-file="+sanitizeMpvArg(audio));
+                if(subtitle!=null&&!subtitle.isEmpty())args.add("--sub-file="+sanitizeMpvArg(subtitle));
                 args.add(url);
                 p=new ProcessBuilder(args)
                     .redirectErrorStream(true).start();
@@ -435,7 +447,7 @@ public final class MainActivity extends Activity {
             mpvProcesses.add(p);
             new Thread(()->{try{java.io.BufferedReader br=new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));while(br.readLine()!=null){}}catch(Exception ignored){}try{p.waitFor();}catch(Exception ignored){}mpvProcesses.remove(p);},"mpv-pump").start();
         }
-        private void launchMpvApp(String url,String title,String referer,String userAgent,String audio,String pkg,String mime)throws Exception{
+        private void launchMpvApp(String url,String title,String referer,String userAgent,String audio,String subtitle,String pkg,String mime)throws Exception{
             // ani-cli's android_mpv: am start -a VIEW -d <url> -e title <title>.
             // mpv-android's intent extras are title/subs/position/decode_mode — no
             // referer or UA — so those are pushed through the config include below
@@ -451,7 +463,7 @@ public final class MainActivity extends Activity {
             i.putExtra("title",title);
             i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
             if(i.resolveActivity(appContext.getPackageManager())==null)throw new Exception("MPV app could not open this stream.");
-            writeMpvFlags(referer,userAgent,audio);
+            writeMpvFlags(referer,userAgent,audio,subtitle);
             appContext.startActivity(i);
         }
         // Best-effort mirror of ani-cli's android_mpv: write the per-playback flags
@@ -463,7 +475,7 @@ public final class MainActivity extends Activity {
         // NOTE: unlike ani-cli (which clears the file on exit) this is overwritten
         // on every launch but never cleared — a stale referer/UA may linger for
         // manually-launched mpv sessions until the next Elsnime play.
-        private void writeMpvFlags(String referer,String userAgent,String audio){
+        private void writeMpvFlags(String referer,String userAgent,String audio,String subtitle){
             try{
                 java.io.File dir=new java.io.File("/storage/emulated/0/mpv");
                 if(!dir.exists()&&!dir.mkdirs())return;
@@ -475,6 +487,8 @@ public final class MainActivity extends Activity {
                 if(!ref.isEmpty())sb.append("http-header-fields=Referer: ").append(ref).append('\n');
                 String audioFile=sanitizeConfigValue(audio);
                 if(!audioFile.isEmpty())sb.append("audio-file=").append(audioFile).append('\n');
+                String subFile=sanitizeConfigValue(subtitle);
+                if(!subFile.isEmpty())sb.append("sub-file=").append(subFile).append('\n');
                 java.io.File f=new java.io.File(dir,"mpv.config.mp4");
                 try(java.io.FileOutputStream os=new java.io.FileOutputStream(f)){
                     os.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -495,13 +509,21 @@ public final class MainActivity extends Activity {
         }
         void refreshCache(String prefixes){
             if(prefixes==null||prefixes.trim().isEmpty())return;
-            if("all".equals(prefixes.trim())){scraper.clearCache();anikoto.clearCache();hianime.clearCache();return;}
-            for(String p:prefixes.split(",")){p=p.trim();if(!p.isEmpty())scraper.clearCachePrefix(p);}
-            for(String p:prefixes.split(",")){p=p.trim();if(p.equals("anidb-search|"))hianime.clearCachePrefix("hianime-search|");else if(p.equals("anidb-episodes|"))hianime.clearCachePrefix("hianime-episodes|");}
-            // Drop the matching Anikoto entries too (anidb search keys are the
-            // prefix the pull-to-refresh knows; the fallback cache lives under
-            // ak-* and would otherwise pin stale results for its TTL).
-            for(String p:prefixes.split(",")){p=p.trim();if(p.equals("anidb-search|"))anikoto.clearCachePrefix("ak-search|");else if(p.equals("anidb-episodes|"))anikoto.clearCachePrefix("ak-series|");}
+            if("all".equals(prefixes.trim())){scraper.clearCache();return;}
+            // All scrapers share one cache store, so clearing a provider's key
+            // prefix through any scraper drops the matching rows everywhere.
+            for(String raw:prefixes.split(",")){
+                String p=raw.trim();if(p.isEmpty())continue;
+                // Logical AniDB prefixes map to every source's own key prefix.
+                // Search: anidb-search|, miruro-search|, hianime-search|, ak-search|.
+                // Episodes: anidb-episodes|, miruro-episodes|, hianime-episodes|, ak-series|.
+                if(p.equals("anidb-search|")){for(String q:new String[]{"anidb-search|","miruro-search|","hianime-search|","ak-search|"})scraper.clearCachePrefix(q);}
+                else if(p.equals("anidb-episodes|")){for(String q:new String[]{"anidb-episodes|","miruro-episodes|","hianime-episodes|","ak-series|"})scraper.clearCachePrefix(q);}
+                // Catalog: trending also drops the provider trending/recent keys.
+                else if(p.equals("trending")){for(String q:new String[]{"trending","miruro-trending","ak-recent"})scraper.clearCachePrefix(q);}
+                else if(p.equals("alltime")){for(String q:new String[]{"alltime","miruro-popular"})scraper.clearCachePrefix(q);}
+                else scraper.clearCachePrefix(p);
+            }
         }
         // Search with anidb.app first; when it is down (Cloudflare/network) or
         // answers with nothing, fall back to the Anikoto provider so search
@@ -509,41 +531,119 @@ public final class MainActivity extends Activity {
         // Anidb errors are never cached, so a healthy anidb.app stays the
         // primary source and the fallback only shows its results when the
         // primary came up empty.
-        private static String normalizeSource(String value){
+        static String normalizeSource(String value){
             if("anidb".equalsIgnoreCase(value))return "anidb";
             if("anikoto".equalsIgnoreCase(value))return "anikoto";
-            return "hianime";
+            if("hianime".equalsIgnoreCase(value))return "hianime";
+            return "miruro";
         }
+        private boolean usesAnidb(){return "anidb".equals(source);}
         private boolean usesAnikoto(){return "anikoto".equals(source);}
         private boolean usesHianime(){return "hianime".equals(source);}
+        private boolean usesMiruro(){return "miruro".equals(source);}
+        // Cards leave through scraper.fillCovers() so providers that return
+        // bare titles (Hianime) and stale cached cards still get a poster.
         JSONArray searchResults(String query,String type)throws Exception{
-            if(usesHianime())return hianime.search(query,type);
-            if(usesAnikoto())return anikoto.search(query,type);
+            if(usesMiruro())return scraper.fillCovers(miruro.search(query,type));
+            if(usesHianime())return scraper.fillCovers(hianime.search(query,type));
+            if(usesAnikoto())return scraper.fillCovers(anikoto.search(query,type));
             try{
                 JSONArray primary=scraper.search(query,type);
-                if(primary.length()>0)return primary;
+                if(primary.length()>0)return scraper.fillCovers(primary);
                 JSONArray fb=fallbackSearch(query,type);
-                return fb.length()>0?fb:primary;
+                return scraper.fillCovers(fb.length()>0?fb:primary);
             }catch(Exception first){
                 JSONArray fb=fallbackSearch(query,type);
-                if(fb.length()>0)return fb;
+                if(fb.length()>0)return scraper.fillCovers(fb);
                 throw first;
             }
+        }
+        // Catalog (Home/Browse/Trending) uses the active source when it has a
+        // catalog of its own; otherwise it falls back to the source-neutral
+        // AniList/Jikan metadata in AniDbScraper. Cards from the active source
+        // carry playable ids, so opening them does not touch AniDB.
+        // Provider catalogs include shows with no cover art (Miruro leaves
+        // cover_url empty for many Chinese/new titles), so they also pass
+        // through fillCovers() like search results do.
+        private JSONArray catalogTrending() throws Exception {
+            if(usesMiruro()){try{JSONArray a=miruro.trending();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
+            if(usesAnikoto()){try{JSONArray a=anikoto.recent();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
+            return scraper.trending();
+        }
+        private JSONArray catalogPopular() throws Exception {
+            if(usesMiruro()){try{JSONArray a=miruro.popular();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
+            if(usesAnikoto()){try{JSONArray a=anikoto.recent();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
+            return scraper.allTimePopular();
+        }
+        // Genre browse/tag cards use AniList metadata (Miruro has no genre
+        // endpoint); opening a card with no id resolves the title on the active
+        // source through resolveResult(). Hianime/Anikoto try their own search.
+        private JSONArray catalogTag(String tag) throws Exception {
+            if(usesHianime()){try{JSONArray a=hianime.search(tag,"sub");if(a.length()>0)return a;}catch(Exception ignored){}}
+            if(usesAnikoto()){try{JSONArray a=anikoto.search(tag,"sub");if(a.length()>0)return a;}catch(Exception ignored){}}
+            return scraper.searchTag(tag);
+        }
+        // Title resolution for catalog cards: use the active source's search
+        // so the matched card already has a playable (prefixed) id.
+        private JSONObject resolveResult(JSONObject body) throws Exception {
+            if(usesAnidb())return scraper.resolve(body);
+            JSONArray titles=body.optJSONArray("titles");
+            String type=body.optString("type","sub");
+            java.util.Map<String,JSONObject> matches=new java.util.LinkedHashMap<>();
+            if(titles!=null)for(int i=0;i<titles.length()&&i<6;i++){
+                String title=titles.optString(i);
+                String wanted=title.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+"," ").trim();
+                if(wanted.length()<2)continue;
+                JSONArray results;
+                try{results=searchResults(title,type);}catch(Exception ignored){continue;}
+                for(int j=0;j<results.length();j++){
+                    JSONObject r=results.optJSONObject(j);
+                    if(r==null||r.optString("id").isEmpty())continue;
+                    int score=resolveScore(r,wanted);
+                    if(score==0)continue;
+                    String id=r.optString("id");
+                    JSONObject old=matches.get(id);
+                    if(old==null||score>old.optInt("match_score"))r.put("match_score",score);else continue;
+                    matches.put(id,r);
+                }
+            }
+            java.util.List<JSONObject> ranked=new java.util.ArrayList<>(matches.values());
+            ranked.sort((a,b)->Integer.compare(b.optInt("match_score"),a.optInt("match_score")));
+            JSONArray alternatives=new JSONArray();
+            for(int i=0;i<ranked.size()&&i<8;i++)alternatives.put(ranked.get(i));
+            Object best=ranked.isEmpty()||ranked.get(0).optInt("match_score")<500?JSONObject.NULL:ranked.get(0);
+            return new JSONObject().put("best",best).put("alternatives",alternatives);
+        }
+        private static int resolveScore(JSONObject card,String wanted){
+            JSONObject al=card.optJSONObject("anilist");
+            JSONObject alTitle=al==null?null:al.optJSONObject("title");
+            int score=0;
+            String[] names={card.optString("title"),card.optString("raw_title"),
+                alTitle==null?"":alTitle.optString("english"),alTitle==null?"":alTitle.optString("romaji")};
+            for(String v:names){
+                if(v==null||v.isEmpty())continue;
+                String name=v.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+"," ").trim();
+                if(name.equals(wanted))score=Math.max(score,1000);
+                else if(name.startsWith(wanted))score=Math.max(score,700);
+                else if(name.contains(wanted))score=Math.max(score,500);
+            }
+            return score;
         }
         /** Discovery for when the primary provider cannot answer. anidb.app is
          *  retired (its domain only serves a landing page), so it has no search
          *  results left for anything this app has not already cached. Search
-         *  the live providers instead: hianime first, because it carries the
-         *  full search/episode/stream chain and lists newly airing shows, then
-         *  Anikoto, whose AniList-backed search matches the English titles the
-         *  catalogue sites spell differently. Hianime ids are prefixed so
-         *  episodes/streams route back to it; duplicate titles are dropped. */
+         *  the live providers instead: Miruro first (current ani-cli provider),
+         *  then Hianime and Anikoto. Provider ids are prefixed so
+         *  episodes/streams route back to the right scraper; duplicate titles
+         *  are dropped. */
         private JSONArray fallbackSearch(String query,String type){
             JSONArray out=new JSONArray(); java.util.Set<String> seen=new java.util.HashSet<>();
+            try{JSONArray m=miruro.search(query,type);for(int i=0;i<m.length();i++){
+                JSONObject c=m.optJSONObject(i);if(c!=null&&seen.add(titleKey(c)))out.put(c);
+            }}catch(Exception ignored){}
             try{JSONArray h=hianime.search(query,type);for(int i=0;i<h.length();i++){
                 JSONObject c=h.optJSONObject(i);if(c==null)continue;
-                String id=c.optString("id");if(id.isEmpty())continue;
-                c.put("id",HianimeScraper.PREFIX+id);
+                if(c.optString("id").isEmpty())continue;
                 if(seen.add(titleKey(c)))out.put(c);
             }}catch(Exception ignored){}
             try{JSONArray a=anikoto.search(query,type);for(int i=0;i<a.length();i++){
@@ -557,20 +657,27 @@ public final class MainActivity extends Activity {
             String title=card.optString("title");if(title.isEmpty())title=card.optString("raw_title");
             return title.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+","");
         }
-        // Episodes/streams for ids this app minted (anikoto:… or bare anikoto
-        // series numbers) go straight to the Anikoto provider; everything else
-        // (anidb slug ids, incl. history/follows from before the fallback)
-        // stays on AniDbScraper.
+        // Explicit provider ids route straight to their scraper. Old bare
+        // slug-number ids are checked against HiAnime's live slug unless
+        // AniDB is active, then fall to AniDB; other ids use the active source.
         JSONArray episodesResults(String id,String type)throws Exception{
-            if(usesHianime()||HianimeScraper.owns(id))return hianime.episodes(id,type);
-            if(usesAnikoto())return anikoto.episodes(id,type);
+            if(MiruroScraper.owns(id))return miruro.episodes(id,type);
+            if(HianimeScraper.owns(id))return hianime.episodes(id,type);
             if(AnikotoScraper.owns(id)||AnikotoScraper.ownsNumeric(id))return anikoto.episodes(id,type);
+            if(!usesAnidb()&&HianimeScraper.isLegacyId(id))return hianime.legacyOwns(id)?hianime.episodes(id,type):scraper.episodes(id,type);
+            if(usesMiruro())return miruro.episodes(id,type);
+            if(usesHianime())return hianime.episodes(id,type);
+            if(usesAnikoto())return anikoto.episodes(id,type);
             return scraper.episodes(id,type);
         }
         JSONObject streamResult(String id,String episode,String type)throws Exception{
-            if(usesHianime()||HianimeScraper.owns(id))return hianime.stream(id,episode,type);
-            if(usesAnikoto())return anikoto.stream(id,episode,type);
+            if(MiruroScraper.owns(id))return miruro.stream(id,episode,type);
+            if(HianimeScraper.owns(id))return hianime.stream(id,episode,type);
             if(AnikotoScraper.owns(id)||AnikotoScraper.ownsNumeric(id))return anikoto.stream(id,episode,type);
+            if(!usesAnidb()&&HianimeScraper.isLegacyId(id))return hianime.legacyOwns(id)?hianime.stream(id,episode,type):scraper.stream(id,episode,type);
+            if(usesMiruro())return miruro.stream(id,episode,type);
+            if(usesHianime())return hianime.stream(id,episode,type);
+            if(usesAnikoto())return anikoto.stream(id,episode,type);
             return scraper.stream(id,episode,type);
         }
         // Every catalog array that reaches the UI is also saved to the local
@@ -581,18 +688,18 @@ public final class MainActivity extends Activity {
         private String indexed(JSONArray items){indexSafely(items);return items.toString();}
         String handle(String method,String rawPath,String body){try{UriParts p=new UriParts(rawPath); String path=p.path;
             if(method.equals("GET")&&path.equals("/api/search/local"))return db.searchIndex(p.q("q"),p.pInt("limit",20)).toString();
-            if(method.equals("GET")&&path.equals("/api/search"))return indexed(p.q("tag").isEmpty()?searchResults(p.q("q"),p.q("type","sub")):scraper.searchTag(p.q("tag")));
+            if(method.equals("GET")&&path.equals("/api/search"))return indexed(p.q("tag").isEmpty()?searchResults(p.q("q"),p.q("type","sub")):catalogTag(p.q("tag")));
             if(method.equals("GET")&&path.equals("/api/browse")){JSONObject opts=new JSONObject();opts.put("q",p.q("q"));JSONArray tags=new JSONArray();for(String t:p.q("tags").split(",")){t=t.trim();if(!t.isEmpty())tags.put(t);}opts.put("tags",tags);opts.put("format",p.q("format"));opts.put("status",p.q("status"));opts.put("min_ep",p.pInt("min_ep",0));opts.put("max_ep",p.pInt("max_ep",0));opts.put("year_from",p.pInt("year_from",0));opts.put("year_to",p.pInt("year_to",0));opts.put("season",p.q("season"));opts.put("sort",p.q("sort"));opts.put("page",p.pInt("page",1));opts.put("adult",p.q("adult").equals("on"));JSONObject br=scraper.browse(opts);JSONArray brr=br.optJSONArray("results");if(brr!=null)indexSafely(brr);return br.toString();}
             if(method.equals("GET")&&path.equals("/api/episodes"))return new JSONObject().put("episodes",episodesResults(p.q("id"),p.q("type","sub"))).toString();
             if(method.equals("GET")&&path.equals("/api/stream"))return streamResult(p.q("id"),p.q("episode"),p.q("type","sub")).toString();
-            if(method.equals("GET")&&path.equals("/api/trending"))return indexed(scraper.trending());
-            if(method.equals("GET")&&path.equals("/api/popular"))return indexed(scraper.trending());
+            if(method.equals("GET")&&path.equals("/api/trending"))return indexed(catalogTrending());
+            if(method.equals("GET")&&path.equals("/api/popular"))return indexed(catalogPopular());
             if(method.equals("GET")&&path.equals("/api/anime"))return scraper.anime(p.q("id"),p.q("type","sub")).toString();
-            if(method.equals("POST")&&path.equals("/api/resolve"))return scraper.resolve(new JSONObject(body)).toString();
+            if(method.equals("POST")&&path.equals("/api/resolve"))return resolveResult(new JSONObject(body)).toString();
             if(method.equals("GET")&&path.equals("/api/tags"))return scraper.tags().toString();
             if(method.equals("GET")&&path.equals("/api/aniskip"))return scraper.skipTimes(p.q("title"), p.q("episode")).toString();
-            if(method.equals("GET")&&path.equals("/api/home")){JSONArray tr=scraper.trending(),at=scraper.allTimePopular(),up=scraper.upcoming(),ne=scraper.newEpisodes();indexSafely(tr);indexSafely(at);indexSafely(up);indexSafely(ne);return new JSONObject().put("trending",tr).put("history",db.history()).put("alltime",at).put("upcoming",up).put("newepisodes",ne).toString();}
-            if(method.equals("GET")&&path.equals("/api/alltime"))return indexed(scraper.allTimePopular());
+            if(method.equals("GET")&&path.equals("/api/home")){JSONArray tr=catalogTrending(),at=catalogPopular(),up=scraper.upcoming(),ne=scraper.newEpisodes();indexSafely(tr);indexSafely(at);indexSafely(up);indexSafely(ne);return new JSONObject().put("trending",tr).put("history",db.history()).put("alltime",at).put("upcoming",up).put("newepisodes",ne).toString();}
+            if(method.equals("GET")&&path.equals("/api/alltime"))return indexed(catalogPopular());
             if(method.equals("GET")&&path.equals("/api/upcoming"))return indexed(scraper.upcoming());
             if(method.equals("GET")&&path.equals("/api/new-episodes"))return indexed(scraper.newEpisodes());
             if(path.equals("/api/history")&&method.equals("GET"))return db.history(p.q("anime_id")).toString();
@@ -735,7 +842,7 @@ public final class MainActivity extends Activity {
                 d.setTransactionSuccessful();
             }finally{d.endTransaction();}
         }
-        JSONObject settings() throws Exception{JSONObject o=new JSONObject().put("hw_accel",false).put("source","hianime").put("sub_lang","sub").put("player","web").put("theme","auto").put("aniskip","on").put("performance_mode","auto").put("accent_h",239).put("quality","480").put("separate_quality","off").put("stream_quality","480").put("download_quality","480");try(Cursor c=getReadableDatabase().query("settings",new String[]{"key","value"},null,null,null,null,null)){while(c.moveToNext()){String k=c.getString(0),v=c.getString(1);try{o.put(k,new JSONTokener(v).nextValue());}catch(Exception ignored){}}}return o;}
+        JSONObject settings() throws Exception{JSONObject o=new JSONObject().put("hw_accel",false).put("source","miruro").put("sub_lang","sub").put("player","web").put("theme","auto").put("aniskip","on").put("performance_mode","auto").put("accent_h",239).put("quality","480").put("separate_quality","off").put("stream_quality","480").put("download_quality","480");try(Cursor c=getReadableDatabase().query("settings",new String[]{"key","value"},null,null,null,null,null)){while(c.moveToNext()){String k=c.getString(0),v=c.getString(1);try{o.put(k,new JSONTokener(v).nextValue());}catch(Exception ignored){}}}return o;}
         void settings(JSONObject x){
             SQLiteDatabase d=getWritableDatabase();
             JSONArray names=x.names();
