@@ -485,7 +485,7 @@ public final class AnikotoScraper {
 
     // -string utils
 
-    private static String firstNonEmpty(String... values){for(String v:values)if(v!=null&&!v.isEmpty())return v;return "";}
+    private static String firstNonEmpty(String... values){for(String v:values){if(v==null)continue;String s=v.trim();if(!s.isEmpty()&&!s.equalsIgnoreCase("null")&&!s.equalsIgnoreCase("undefined"))return s;}return "";}
     private static String firstOf(JSONObject o,String... keys){for(String k:keys){String v=valueString(o.opt(k));if(v!=null)return v;}return null;}
     private static String valueString(Object value){
         if(value==null||JSONObject.NULL.equals(value))return null;

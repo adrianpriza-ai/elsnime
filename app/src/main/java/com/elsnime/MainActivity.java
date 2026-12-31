@@ -592,7 +592,8 @@ public final class MainActivity extends Activity {
             java.util.Map<String,JSONObject> matches=new java.util.LinkedHashMap<>();
             if(titles!=null)for(int i=0;i<titles.length()&&i<6;i++){
                 String title=titles.optString(i);
-                String wanted=title.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+"," ").trim();
+                if(isPlaceholderTitle(title))continue;
+                String wanted=title.trim().toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+"," ").trim();
                 if(wanted.length()<2)continue;
                 JSONArray results;
                 try{results=searchResults(title,type);}catch(Exception ignored){continue;}
@@ -621,13 +622,20 @@ public final class MainActivity extends Activity {
             String[] names={card.optString("title"),card.optString("raw_title"),
                 alTitle==null?"":alTitle.optString("english"),alTitle==null?"":alTitle.optString("romaji")};
             for(String v:names){
-                if(v==null||v.isEmpty())continue;
-                String name=v.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+"," ").trim();
+                if(isPlaceholderTitle(v))continue;
+                String name=v.trim().toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+"," ").trim();
                 if(name.equals(wanted))score=Math.max(score,1000);
                 else if(name.startsWith(wanted))score=Math.max(score,700);
                 else if(name.contains(wanted))score=Math.max(score,500);
             }
             return score;
+        }
+        // Empty fields and literal "null"/"undefined" (from org.json optString on
+        // JSON null) must never be searched or matched as titles.
+        private static boolean isPlaceholderTitle(String v){
+            if(v==null)return true;
+            String s=v.trim();
+            return s.isEmpty()||s.equalsIgnoreCase("null")||s.equalsIgnoreCase("undefined");
         }
         /** Discovery for when the primary provider cannot answer. anidb.app is
          *  retired (its domain only serves a landing page), so it has no search

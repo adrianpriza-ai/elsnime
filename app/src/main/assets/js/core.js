@@ -362,6 +362,13 @@ function getMpvStatus() {
 
 //  Shared rendering helpers 
 
+// Treat the literal strings "null" and "undefined" (from stale cache or
+// Java optString on JSON null) as no title.
+function cleanTitle(value) {
+  const s = String(value == null ? '' : value).trim();
+  return /^(null|undefined)$/i.test(s) ? '' : s;
+}
+
 // Low-data posters: AniList serves covers in sizes — /large/ (~460px, the API's
 // extraLarge), /medium/ (~230px, the API's large) and /small/ (~100px, the
 // API's medium). Prefer the smaller variants everywhere and shrink old stored

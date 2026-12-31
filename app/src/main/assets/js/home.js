@@ -155,7 +155,7 @@ function escapeHTML(value) {
 function titleMatchScore(candidate, wanted) {
   const al = candidate.anilist || {};
   const names = [candidate.title, candidate.raw_title, al.title?.english, al.title?.romaji, al.title?.native]
-    .filter(Boolean).map(normalizeTitle);
+    .map(cleanTitle).filter(Boolean).map(normalizeTitle);
   let score = 0;
   names.forEach(name => {
     if (name === wanted) score = Math.max(score, 1000);
@@ -196,7 +196,7 @@ async function openByTitle(cardId) {
   const card = S.catalogCards[cardId];
   if (!card) { showToast('Could not open this title', 'error'); return; }
   const al = card.anilist || {};
-  const label = card.title || al.title?.english || al.title?.romaji || 'anime';
+  const label = cleanTitle(card.title) || cleanTitle(al.title?.english) || cleanTitle(al.title?.romaji) || 'anime';
 
   // Open the detail view instantly with the card's AniList data — no waiting
   // on AniDB. The episode list shows a static skeleton while the playable
@@ -210,7 +210,7 @@ async function openByTitle(cardId) {
     document.getElementById('view-detail').classList.contains('active');
 
   const titles = [card.title, al.title?.english, al.title?.romaji, al.title?.native, ...(al.synonyms || [])]
-    .filter(Boolean);
+    .map(cleanTitle).filter(Boolean);
   const resolved = await api.post('/api/resolve', {
     titles,
     format: al.format || '',
@@ -261,7 +261,7 @@ function showResolvePicker(candidates, card) {
   resolveCandidates = candidates;
   resolveCard = card;
   const subtitle = document.getElementById('resolve-subtitle');
-  if (subtitle) subtitle.textContent = (card.title || 'This title') + ' matched several entries — pick the one you meant.';
+  if (subtitle) subtitle.textContent = (cleanTitle(card.title) || 'This title') + ' matched several entries — pick the one you meant.';
   const list = document.getElementById('resolve-list');
   list.innerHTML = candidates.map((c, i) => {
     const al = c.anilist || {};

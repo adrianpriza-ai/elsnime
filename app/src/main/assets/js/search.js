@@ -294,7 +294,7 @@ function clearSearchInput() {
 function searchCardTitle(r) {
   const al = r && r.anilist ? r.anilist : {};
   const t = al.title || {};
-  return t.english || t.romaji || t.native || (r && (r.title || r.raw_title)) || 'Unknown';
+  return cleanTitle(t.english) || cleanTitle(t.romaji) || cleanTitle(t.native) || cleanTitle(r && r.title) || cleanTitle(r && r.raw_title) || 'Unknown';
 }
 
 function plainText(value) {
@@ -619,7 +619,7 @@ function mergeSearchResults(local, remote) {
     const al = r.anilist || {};
     const alId = al.id != null && String(al.id) !== '' && String(al.id) !== '0' ? String(al.id) : '';
     const id = r.id != null && String(r.id) !== 'null' && String(r.id) !== '' ? String(r.id) : '';
-    const title = (al.title && (al.title.english || al.title.romaji)) || r.title || r.raw_title || '';
+    const title = (al.title && (cleanTitle(al.title.english) || cleanTitle(al.title.romaji))) || cleanTitle(r.title) || cleanTitle(r.raw_title);
     const norm = normalizeTitle(title);
     if (!alId && !id && !norm) return null;
     return { alId, id, title: norm };

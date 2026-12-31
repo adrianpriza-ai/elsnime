@@ -715,7 +715,11 @@ public final class MiruroScraper {
     }
 
     private static String firstNonEmpty(String... values) {
-        for (String v : values) if (v != null && !v.isEmpty()) return v;
+        for (String v : values) {
+            if (v == null) continue;
+            String s = v.trim();
+            if (!s.isEmpty() && !s.equalsIgnoreCase("null") && !s.equalsIgnoreCase("undefined")) return s;
+        }
         return "";
     }
 

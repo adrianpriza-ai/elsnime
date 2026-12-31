@@ -93,8 +93,9 @@ public final class AniDbScraper {
         JSONArray titles=body.optJSONArray("titles");
         Map<String,JSONObject> matches=new LinkedHashMap<>();
         if(titles!=null) for(int i=0;i<titles.length()&&i<6;i++){
-            String wanted=normalize(titles.optString(i)); if(wanted.length()<2)continue;
-            JSONArray results=aniDbSearch(titles.optString(i));
+            String title=cleanText(titles.opt(i));
+            String wanted=normalize(title); if(wanted.length()<2)continue;
+            JSONArray results=aniDbSearch(title);
             for(int j=0;j<results.length();j++){
                 JSONObject r=results.optJSONObject(j); if(r==null)continue;
                 int score=scoreName(r.optString("title"),wanted); if(score==0)continue;
@@ -179,11 +180,37 @@ public final class AniDbScraper {
         });
     }
 
+    /** Read a string field while treating JSON null and the literal "null"
+     *  that org.json optString() returns for null values as empty. */
+    private static String cleanOptString(JSONObject o,String key){
+        return o==null?"":cleanText(o.opt(key));
+    }
+
+    /** Trim a value and treat JSON null and the literal "null"/"undefined"
+     *  that org.json optString() returns for null values as empty. */
+    private static String cleanText(Object v){
+        if(v==null||v==JSONObject.NULL)return "";
+        String s=String.valueOf(v).trim();
+        return s.equalsIgnoreCase("null")||s.equalsIgnoreCase("undefined")?"":s;
+    }
+
+    /** Pick a real title from an AniList media object: english, then romaji,
+     *  then native. Never returns the string "null". */
+    private static String anilistTitle(JSONObject media){
+        JSONObject t=media==null?null:media.optJSONObject("title");
+        if(t==null)return "";
+        for(String key:new String[]{"english","romaji","native"}){
+            String value=cleanOptString(t,key);
+            if(!value.isEmpty())return value;
+        }
+        return "";
+    }
+
     /** Shared: extract a card array from an AniList Page response. */
     private JSONArray anilistToCards(JSONObject root) throws Exception {
         JSONArray media=root.optJSONObject("data").optJSONObject("Page").optJSONArray("media");
         JSONArray out=new JSONArray();if(media==null)return out;
-        for(int i=0;i<media.length();i++){JSONObject m=media.optJSONObject(i);if(m==null)continue;String co=m.optString("countryOfOrigin","");if("CN".equals(co))continue;JSONObject t=m.optJSONObject("title");String title=t==null?"":t.optString("english",t.optString("romaji"));out.put(new JSONObject().put("id",JSONObject.NULL).put("title",title).put("thumbnail",m.optJSONObject("coverImage").optString("large")).put("score",m.opt("averageScore")).put("anilist",m));}
+        for(int i=0;i<media.length();i++){JSONObject m=media.optJSONObject(i);if(m==null)continue;String co=m.optString("countryOfOrigin","");if("CN".equals(co))continue;String title=anilistTitle(m);out.put(new JSONObject().put("id",JSONObject.NULL).put("title",title).put("thumbnail",m.optJSONObject("coverImage").optString("large")).put("score",m.opt("averageScore")).put("anilist",m));}
         return out;
     }
 
@@ -237,7 +264,7 @@ public final class AniDbScraper {
                 JSONObject item=media.optJSONObject(k);if(item==null)continue;
                 // MAL fallback items are already normalized search results.
                 if(item.has("anilist")){out.put(item);continue;}
-                JSONObject t=item.optJSONObject("title");String title=(t==null)?"":t.optString("english",t.optString("romaji"));
+                String title=anilistTitle(item);
                 out.put(new JSONObject().put("id",JSONObject.NULL).put("title",title).put("thumbnail",item.optJSONObject("coverImage").optString("large")).put("score",item.opt("averageScore")).put("anilist",item));
             }
             JSONObject paging=new JSONObject().put("results",out).put("page",page).put("perPage",PER_PAGE).put("hasNext",media!=null&&media.length()>=PER_PAGE);
@@ -324,7 +351,7 @@ public final class AniDbScraper {
                 JSONObject info=pageObj==null?null:pageObj.optJSONObject("pageInfo");
                 if(media!=null)for(int i=0;i<media.length();i++){
                     JSONObject item=media.optJSONObject(i);if(item==null)continue;
-                    JSONObject t=item.optJSONObject("title");String title=(t==null)?"":t.optString("english",t.optString("romaji"));
+                    String title=anilistTitle(item);
                     JSONObject cover=item.optJSONObject("coverImage");
                     out.put(new JSONObject().put("id",JSONObject.NULL).put("title",title).put("thumbnail",cover==null?"":cover.optString("large")).put("score",item.opt("averageScore")).put("anilist",item));
                 }
@@ -585,7 +612,8 @@ public final class AniDbScraper {
             JSONObject card=cards.optJSONObject(i);
             if(card==null||hasCover(card))continue;
             JSONObject al=card.optJSONObject("anilist");
-            String title=card.optString("title",card.optString("raw_title","")).trim();
+            String title=cleanText(card.opt("title"));
+            if(title.isEmpty())title=cleanText(card.opt("raw_title"));
             int ani=idValue(al==null?"":al.optString("id",""));
             int mal=idValue(al==null?"":al.optString("idMal",""));
             if(ani==0&&mal==0&&title.isEmpty())continue;
@@ -705,7 +733,7 @@ public final class AniDbScraper {
             if(!thumb.isEmpty())card.put("thumbnail",thumb);
         }
     }
-    private JSONObject normalizeJikan(JSONObject entry)throws Exception{JSONObject d=entry.optJSONObject("data");if(d==null)d=entry;JSONObject images=d.optJSONObject("images"),jpg=images==null?null:images.optJSONObject("jpg"),webp=images==null?null:images.optJSONObject("webp");String title=d.optString("title");if(title.isEmpty())title=d.optString("title_english",d.optString("title_japanese"));JSONObject titles=new JSONObject().put("english",d.optString("title_english",title)).put("romaji",title);String jSmall=jpg==null?"":jpg.optString("small_image_url",jpg.optString("image_url"));String jMid=jpg==null?"":jpg.optString("image_url",jSmall);String jLarge=jpg==null?"":jpg.optString("large_image_url",jMid);String wSmall=webp==null?"":webp.optString("small_image_url",webp.optString("image_url"));String wMid=webp==null?"":webp.optString("image_url",wSmall);String wLarge=webp==null?"":webp.optString("large_image_url",wMid);JSONObject cover=new JSONObject().put("medium",wSmall.isEmpty()?jSmall:wSmall).put("large",wMid.isEmpty()?jMid:wMid).put("extraLarge",wLarge.isEmpty()?jLarge:wLarge);JSONArray genres=new JSONArray(),gs=d.optJSONArray("genres");if(gs!=null)for(int i=0;i<gs.length();i++)genres.put(gs.optJSONObject(i).optString("name"));JSONObject al=new JSONObject().put("title",titles).put("coverImage",cover).put("averageScore",d.optDouble("score")*10).put("episodes",d.opt("episodes")).put("status",d.optString("status")).put("seasonYear",d.opt("year")).put("description",d.optString("synopsis")).put("genres",genres).put("isAdult",d.optString("rating").toLowerCase().startsWith("rx"));return new JSONObject().put("id",JSONObject.NULL).put("jikan_id",d.optInt("mal_id")).put("title",title).put("thumbnail",wMid.isEmpty()?jMid:wMid).put("score",d.opt("score")).put("anilist",al);}
+    private JSONObject normalizeJikan(JSONObject entry)throws Exception{JSONObject d=entry.optJSONObject("data");if(d==null)d=entry;JSONObject images=d.optJSONObject("images"),jpg=images==null?null:images.optJSONObject("jpg"),webp=images==null?null:images.optJSONObject("webp");String title=cleanOptString(d,"title");if(title.isEmpty())title=cleanOptString(d,"title_english");if(title.isEmpty())title=cleanOptString(d,"title_japanese");String eng=cleanOptString(d,"title_english");JSONObject titles=new JSONObject().put("english",eng.isEmpty()?title:eng).put("romaji",title);String jSmall=jpg==null?"":jpg.optString("small_image_url",jpg.optString("image_url"));String jMid=jpg==null?"":jpg.optString("image_url",jSmall);String jLarge=jpg==null?"":jpg.optString("large_image_url",jMid);String wSmall=webp==null?"":webp.optString("small_image_url",webp.optString("image_url"));String wMid=webp==null?"":webp.optString("image_url",wSmall);String wLarge=webp==null?"":webp.optString("large_image_url",wMid);JSONObject cover=new JSONObject().put("medium",wSmall.isEmpty()?jSmall:wSmall).put("large",wMid.isEmpty()?jMid:wMid).put("extraLarge",wLarge.isEmpty()?jLarge:wLarge);JSONArray genres=new JSONArray(),gs=d.optJSONArray("genres");if(gs!=null)for(int i=0;i<gs.length();i++)genres.put(gs.optJSONObject(i).optString("name"));JSONObject al=new JSONObject().put("title",titles).put("coverImage",cover).put("averageScore",d.optDouble("score")*10).put("episodes",d.opt("episodes")).put("status",d.optString("status")).put("seasonYear",d.opt("year")).put("description",d.optString("synopsis")).put("genres",genres).put("isAdult",d.optString("rating").toLowerCase().startsWith("rx"));return new JSONObject().put("id",JSONObject.NULL).put("jikan_id",d.optInt("mal_id")).put("title",title).put("thumbnail",wMid.isEmpty()?jMid:wMid).put("score",d.opt("score")).put("anilist",al);}
 
     private String findEpisodeId(Object value,String wanted){if(value instanceof JSONObject){JSONObject o=(JSONObject)value;if(o.has("id")&&wanted.equals(o.optString("number")))return o.optString("id");for(Iterator<String> it=o.keys();it.hasNext();){String found=findEpisodeId(o.opt(it.next()),wanted);if(!found.isEmpty())return found;}}else if(value instanceof JSONArray){JSONArray a=(JSONArray)value;for(int i=0;i<a.length();i++){String found=findEpisodeId(a.opt(i),wanted);if(!found.isEmpty())return found;}}return "";}
     private void collectEpisodeNumbers(Object value,List<String> out){if(value instanceof JSONObject){JSONObject o=(JSONObject)value;if(o.has("id")&&o.has("number")){String n=o.optString("number");if(!n.isEmpty())out.add(n);}for(Iterator<String> it=o.keys();it.hasNext();)collectEpisodeNumbers(o.opt(it.next()),out);}else if(value instanceof JSONArray){JSONArray a=(JSONArray)value;for(int i=0;i<a.length();i++)collectEpisodeNumbers(a.opt(i),out);}}

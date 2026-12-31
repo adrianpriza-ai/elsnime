@@ -108,10 +108,25 @@
 	padding: 10px 16px;
 }
 
+/* The source row stays inline like the other simple settings. It can wrap
+   the pill control to the next line on narrow screens. */
+.settings-row--source {
+	flex-wrap: wrap;
+	row-gap: 8px;
+}
+
+.settings-row--source .settings-label {
+	flex: 1 1 80px;
+}
+
+.settings-row--source .pill-option {
+	padding: 7px 10px;
+	font-size: 12px;
+}
+
 /* Stacked pill controls become full-width segmented grids with equal cells
    (ID-scoped so they beat the generic .settings-row--stack .pill-slider rule
    above). */
-#pill-source,
 #pill-quality,
 #pill-stream-quality,
 #pill-download-quality {
@@ -125,12 +140,6 @@
 	background: var(--surface-2);
 }
 
-/* Source has four providers; quality controls have five options. */
-#pill-source {
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-#pill-source .pill-option,
 #pill-quality .pill-option,
 #pill-stream-quality .pill-option,
 #pill-download-quality .pill-option {
@@ -147,7 +156,6 @@
 
 /* :not(.active) — hovering the selected option must never replace its accent
    fill (touch WebViews stick :hover after a tap). */
-#pill-source .pill-option:not(.active):hover,
 #pill-quality .pill-option:not(.active):hover,
 #pill-stream-quality .pill-option:not(.active):hover,
 #pill-download-quality .pill-option:not(.active):hover {
