@@ -7,8 +7,8 @@ android {
         applicationId = 'com.elsnime'
         minSdk = 23
         targetSdk = 35
-        versionCode = 2
-        versionName = '0.2-Mike'
+        versionCode = 3
+        versionName = '0.2-Sierra'
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

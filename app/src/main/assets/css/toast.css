@@ -28,6 +28,24 @@
 	max-width: 420px;
 	grid-area: stack;
 	pointer-events: auto;
+	transition: transform 0.2s ease;
+}
+
+/* Newest toast sits in front; older ones step down behind it so the pile
+   reads as a stack instead of one flat card. */
+#toast-container .toast:nth-last-child(1) {
+	z-index: 3;
+	transform: translateY(0);
+}
+
+#toast-container .toast:nth-last-child(2) {
+	z-index: 2;
+	transform: translateY(7px);
+}
+
+#toast-container .toast:nth-last-child(3) {
+	z-index: 1;
+	transform: translateY(14px);
 }
 
 .toast.out {
