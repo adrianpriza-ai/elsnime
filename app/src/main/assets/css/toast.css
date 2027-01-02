@@ -31,11 +31,11 @@
 	transition: transform 0.2s ease;
 }
 
-/* Newest toast sits in front; older ones step down behind it so the pile
-   reads as a stack instead of one flat card. */
+/* Newest toast sits in front and lowest; older ones step up behind it so
+   their top edges peek over the new card. */
 #toast-container .toast:nth-last-child(1) {
 	z-index: 3;
-	transform: translateY(0);
+	transform: translateY(14px);
 }
 
 #toast-container .toast:nth-last-child(2) {
@@ -45,7 +45,7 @@
 
 #toast-container .toast:nth-last-child(3) {
 	z-index: 1;
-	transform: translateY(14px);
+	transform: translateY(0);
 }
 
 .toast.out {
