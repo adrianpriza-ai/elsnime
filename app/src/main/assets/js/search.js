@@ -107,15 +107,22 @@ function readBrowseCache() {
     return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
   } catch (_) { return {}; }
 }
+// Cache keys include the active anime source, so switching source never shows
+// the previous provider's saved results.
+function browseCacheKey(path) {
+  const source = S.settings.source || DEFAULT_SETTINGS.source || 'miruro';
+  return source + '|' + path;
+}
 function getCachedBrowse(path) {
-  const hit = readBrowseCache()[path];
+  const hit = readBrowseCache()[browseCacheKey(path)];
   if (!hit || !hit.data || !Array.isArray(hit.data.results)) return null;
   return { data: hit.data, fresh: Date.now() - (hit.at || 0) < BROWSE_CACHE_TTL };
 }
 function setCachedBrowse(path, data) {
   if (!data || data.error || !Array.isArray(data.results)) return;
+  const key = browseCacheKey(path);
   const map = readBrowseCache();
-  map[path] = { at: Date.now(), data };
+  map[key] = { at: Date.now(), data };
   const keys = Object.keys(map);
   if (keys.length > BROWSE_CACHE_MAX) {
     keys.sort((a, b) => ((map[a] && map[a].at) || 0) - ((map[b] && map[b].at) || 0));
@@ -130,7 +137,7 @@ function setCachedBrowse(path, data) {
       const entries = Object.keys(map);
       if (entries.length > 1) {
         entries.sort((a, b) => ((map[a] && map[a].at) || 0) - ((map[b] && map[b].at) || 0));
-        delete map[entries.find(k => k !== path) || entries[0]];
+        delete map[entries.find(k => k !== key) || entries[0]];
         continue;
       }
       if (cleared) break;
@@ -453,7 +460,7 @@ function searchPopItemHTML(r, index) {
     ? `<span class="search-pop__rating">★ ${escapeHTML((meta.score / 10).toFixed(1))}</span>`
     : '';
   const thumb = img
-    ? `<span class="search-pop__thumb"><img src="${img}" alt="" loading="lazy" onerror="posterFallback(this)"></span>`
+    ? `<span class="search-pop__thumb"><img src="${img}" alt="" loading="lazy" decoding="async" onerror="posterFallback(this)"></span>`
     : '<span class="search-pop__thumb"></span>';
   return `<li><button type="button" class="search-pop__item" onclick="openSearchSuggestion(${index})">
     ${thumb}
@@ -548,7 +555,8 @@ function viewAllSearchResults() {
 
 function searchCacheKey(q) {
   const lang = S.settings.sub_lang || 'sub';
-  return 'q:' + String(q || '').trim().toLowerCase() + '|' + lang;
+  const source = S.settings.source || DEFAULT_SETTINGS.source || 'miruro';
+  return 'q:' + String(q || '').trim().toLowerCase() + '|' + lang + '|' + source;
 }
 
 function getSearchCache(key) {
@@ -1237,10 +1245,21 @@ function buildBrowsePath() {
   return '/api/browse?' + parts.join('&');
 }
 
+// True when any filter beyond a plain text query is active. A plain query is
+// sent to the active source's own search; filtered browsing uses AniList.
+function hasActiveBrowseFilters() {
+  const f = searchFilters;
+  return f.genres.length > 0 || f.demographics.length > 0 || f.themes.length > 0 ||
+    f.format !== 'any' || f.status !== 'any' || f.season !== 'any' ||
+    f.sort !== 'relevance' || f.page > 1 ||
+    !!readPositiveInt(f.minEp) || !!readPositiveInt(f.maxEp) ||
+    !!readPositiveInt(f.yearFrom) || !!readPositiveInt(f.yearTo);
+}
+
 function searchRowHTML(r, highlight) {
   const al = r.anilist || {};
   const title = searchCardTitle(r);
-  const img = escapeHTML(lowPosterUrl(r.anilist, r.thumbnail));
+  const img = escapeHTML(lowPosterUrl(r.anilist, r.thumbnail, true));
   const meta = searchItemMeta(r);
   const parts = [];
   if (meta.format) parts.push(`<span>${escapeHTML(meta.format.toUpperCase())}</span>`);
@@ -1256,7 +1275,7 @@ function searchRowHTML(r, highlight) {
   const cardId = registerSearchCard(r);
   const action = r.id ? `openCatalogCard('${cardId}')` : `openByTitle('${cardId}')`;
   return `<div class="srow" role="button" tabindex="0" onclick="${action}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
-    <div class="srow-poster">${img ? `<img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="posterFallback(this)">` : ''}</div>
+    <div class="srow-poster">${img ? `<img src="${img}" alt="${escapeHTML(title)}" loading="lazy" decoding="async" onerror="posterFallback(this)">` : ''}</div>
     <div class="srow-body">
       <div class="srow-title">${highlightTitle(title, highlight)}</div>
       ${metaHTML ? `<div class="srow-meta">${metaHTML}</div>` : ''}
@@ -1467,6 +1486,8 @@ async function loadBrowse(force = false) {
     return;
   }
   const path = buildBrowsePath();
+  const q = searchInput ? searchInput.value.trim() : '';
+  const simpleQuery = !!q && !hasActiveBrowseFilters();
   const cached = force ? null : getCachedBrowse(path);
   if (cached && cached.fresh) {
     if (seq !== browseSeq) return;
@@ -1483,7 +1504,19 @@ async function loadBrowse(force = false) {
   }
   if (count) count.textContent = 'Searching…';
   if (el) el.innerHTML = '<div class="section-title searching"><span class="searching-dot"></span>Searching…</div>' + searchSkeletonHTML();
-  const data = await api.get(path).catch(() => null);
+  let data;
+  if (simpleQuery) {
+    const raw = await api.get(`/api/search?q=${encodeURIComponent(q)}&type=${S.settings.sub_lang || 'sub'}`).catch(() => null);
+    // Provider search has no adult query filter, so apply the Safe rating here.
+    const results = Array.isArray(raw) && searchFilters.rating === 'safe'
+      ? raw.filter(r => !(r && r.anilist && r.anilist.isAdult))
+      : raw;
+    data = Array.isArray(raw)
+      ? { results, total: results.length, page: 1, perPage: results.length || 24, lastPage: 1, hasNext: false }
+      : raw;
+  } else {
+    data = await api.get(path).catch(() => null);
+  }
   if (seq !== browseSeq) return;
   if (!data || data.error || !Array.isArray(data.results)) {
     if (cached && cached.data && Array.isArray(cached.data.results)) {
@@ -1496,7 +1529,6 @@ async function loadBrowse(force = false) {
       renderSearchPager();
       return;
     }
-    const q = searchInput ? searchInput.value.trim() : '';
     let local = null;
     if (q) {
       local = await api.get('/api/search/local?q=' + encodeURIComponent(q) + '&limit=40').catch(() => null);
@@ -1581,6 +1613,21 @@ async function feelingLucky() {
 
 window.__ensureSearchResults = function ensureSearchResults() {
   if (!browseLoaded) loadBrowse();
+};
+
+// Called when the anime source setting changes: drop source-specific cached
+// results and make the Search tab load fresh results for the new source.
+window.__onSourceChanged = function onSourceChanged() {
+  searchCache.clear();
+  browseLoaded = false;
+  searchPopSeq++;
+  closeSearchPop();
+  try {
+    window.localStorage.removeItem(SEARCH_CACHE_STORAGE_KEY);
+    window.localStorage.removeItem(BROWSE_CACHE_KEY);
+  } catch (_) {}
+  const active = document.querySelector('.view.active');
+  if (active && active.id === 'view-search') loadBrowse(true);
 };
 
 window.__refreshSearch = async function refreshSearch() {

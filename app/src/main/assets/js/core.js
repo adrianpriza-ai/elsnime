@@ -200,7 +200,7 @@ async function renderFollowing() {
       const aid = String(f.anime_id || '').replace(/'/g, '');
       const eps = f.last_known_eps || '?';
       return `<div class="watchlater-card" onclick="openFollowedAnime('${aid}')">
-        <img src="${escapeHTML(shrinkPosterUrl(f.thumbnail, false))}" alt="" loading="lazy" onerror="this.style.background='var(--surface-2)'">
+        <img src="${escapeHTML(shrinkPosterUrl(f.thumbnail, false))}" alt="" loading="lazy" decoding="async" onerror="this.style.background='var(--surface-2)'">
         <button class="watchlater-remove" onclick="event.stopPropagation();unfollowFromList('${aid}')" title="Unfollow" aria-label="Unfollow">
           <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
@@ -448,7 +448,7 @@ function animeCardHTML(r, highlight, rank) {
   // No poster URL means no <img>: an empty src would request the page itself
   // and fail, and the card box already has a background colour.
   const poster = img
-    ? `<img src="${img}" alt="${escapeHTML(title)}" loading="lazy" onerror="posterFallback(this)">`
+    ? `<img src="${img}" alt="${escapeHTML(title)}" loading="lazy" decoding="async" onerror="posterFallback(this)">`
     : '';
   return `<div class="anime-card" onclick="${action}">
     <div class="card-poster-wrap">
@@ -688,11 +688,13 @@ async function selectPillOption(btn) {
     }
   }
 
+  const prev = S.settings[setting];
   buttons.forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   movePillHighlight(highlight, btn);
   if (setting === 'theme') applyTheme(value);
   saveSetting(setting, value);
+  if (setting === 'source' && prev !== value && window.__onSourceChanged) window.__onSourceChanged();
   syncQualityRows(); // show/hide Default vs Stream/Download quality rows
 }
 
@@ -745,6 +747,7 @@ async function resetSettings() {
   });
   if (!ok) return;
 
+  const sourceChanged = (S.settings.source || DEFAULT_SETTINGS.source) !== DEFAULT_SETTINGS.source;
   S.settings = { ...DEFAULT_SETTINGS };
   try {
     await api.post('/api/settings', DEFAULT_SETTINGS);
@@ -761,6 +764,7 @@ async function resetSettings() {
   setPillValue('pill-stream-quality', DEFAULT_SETTINGS.stream_quality);
   setPillValue('pill-download-quality', DEFAULT_SETTINGS.download_quality);
   applyTheme(DEFAULT_SETTINGS.theme);
+  if (sourceChanged && window.__onSourceChanged) window.__onSourceChanged();
   syncQualityRows();
   refreshPillSliders();
   showToast('Settings reset', 'success');

@@ -201,7 +201,7 @@ function episodeRowHTML(ep, i, historyMap, isActive, isUpNext) {
   return `<div class="yt-ep-wrap">
   <button class="yt-ep-row ${stateClass} ${isActive ? 'active' : ''}" onclick="playEpisode('${ep}', ${i})">
     <span class="yt-ep-thumb">
-      <img src="${img}" alt="" loading="lazy" onerror="posterFallback(this, 'display')">
+      <img src="${img}" alt="" loading="lazy" decoding="async" onerror="posterFallback(this, 'display')">
       <span class="yt-ep-chip">Ep ${ep}</span>
       ${stateClass === 'watched' ? '<span class="yt-ep-check"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></span>' : ''}
     </span>

@@ -128,7 +128,7 @@ function renderWatchLater() {
     saved.map(w => {
       const id = String(w.animeId).replace(/'/g, '');
       return `<div class="watchlater-card" onclick="openSavedLater('${id}')">
-        <img src="${escapeHTML(shrinkPosterUrl(w.thumbnail, false))}" alt="" loading="lazy" onerror="posterFallback(this, 'background')">
+        <img src="${escapeHTML(shrinkPosterUrl(w.thumbnail, false))}" alt="" loading="lazy" decoding="async" onerror="posterFallback(this, 'background')">
         <button class="watchlater-remove" onclick="event.stopPropagation();removeSavedLater('${id}')" title="Remove" aria-label="Remove from watch later">
           <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>

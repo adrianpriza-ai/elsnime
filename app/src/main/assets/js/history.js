@@ -148,7 +148,7 @@ async function loadHistory() {
     const pct = h.duration > 0 ? Math.min(100, (h.progress / h.duration) * 100).toFixed(1) : 0;
     const ago = timeAgo(g.last_watched);
     return `<div class="history-card" data-anime="${escapeHTML(g.anime_id)}" onclick="resumeFromHistory(this.dataset.anime)">
-      <img class="history-thumb" src="${escapeHTML(shrinkPosterUrl(h.thumbnail, true))}" alt="" onerror="posterFallback(this, 'background')">
+      <img class="history-thumb" src="${escapeHTML(shrinkPosterUrl(h.thumbnail, true))}" alt="" loading="lazy" decoding="async" onerror="posterFallback(this, 'background')">
       <div class="history-info">
         <div>
           <div class="history-title">${escapeHTML(g.anime_title)}</div>

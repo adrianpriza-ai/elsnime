@@ -100,16 +100,26 @@ public final class AnikotoScraper {
             if(seen.add(dedupeKey(c)))results.add(c);
         }
         // Cards that came only from the recent catalog have no cover/metadata;
-        // fetch it for the first few via AniList Media(id).
-        int enriched=0;
+        // fetch it for the first few with one batched AniList id lookup (one
+        // round trip instead of up to eight).
+        List<JSONObject> needEnrich=new ArrayList<>();
+        List<Integer> enrichIds=new ArrayList<>();
         for(JSONObject c:results){
-            if(c.has("anilist")||enriched>=8)continue;
+            if(c.has("anilist")||needEnrich.size()>=8)continue;
             String anilistId=decode(c.optString("id")).optString("anilistId","");
             if(anilistId.isEmpty())continue;
             try{
-                JSONObject m=anilistMediaById(anilistId);
-                if(m!=null&&!JSONObject.NULL.equals(m)){c.put("anilist",m);enriched++;}
+                int id=Integer.parseInt(anilistId);
+                needEnrich.add(c);enrichIds.add(id);
             }catch(Exception ignored){}
+        }
+        if(!enrichIds.isEmpty()){
+            Map<Integer,JSONObject> byId;
+            try{byId=anilistMediaByIds(enrichIds);}catch(Exception ignored){byId=new HashMap<>();}
+            for(int i=0;i<needEnrich.size();i++){
+                JSONObject m=byId.get(enrichIds.get(i));
+                if(m!=null)needEnrich.get(i).put("anilist",m);
+            }
         }
         return new JSONArray(results);
     }
@@ -130,12 +140,20 @@ public final class AnikotoScraper {
         return media==null?new JSONArray():media;
     }
 
-    /** Single media lookup used to enrich recent-catalog cards. */
-    private JSONObject anilistMediaById(String id) throws Exception {
-        String gql="query($id:Int){Media(id:$id,type:ANIME){"+MEDIA_FIELDS+"}}";
-        JSONObject root=postAnilist(gql,new JSONObject().put("id",Integer.parseInt(id)));
+    /** Batched media lookup used to enrich recent-catalog search cards. */
+    private Map<Integer,JSONObject> anilistMediaByIds(List<Integer> ids) throws Exception {
+        JSONArray list=new JSONArray();for(Integer id:ids)list.put(id.intValue());
+        String gql="query($ids:[Int]){Page(page:1,perPage:50){media(id_in:$ids,type:ANIME){"+MEDIA_FIELDS+"}}}";
+        JSONObject root=postAnilist(gql,new JSONObject().put("ids",list));
         JSONObject data=root.optJSONObject("data");
-        return data==null?null:data.opt("Media")==JSONObject.NULL?null:data.optJSONObject("Media");
+        Map<Integer,JSONObject> out=new HashMap<>();
+        JSONObject page=data==null?null:data.optJSONObject("Page");
+        JSONArray media=page==null?null:page.optJSONArray("media");
+        for(int i=0;media!=null&&i<media.length();i++){
+            JSONObject m=media.optJSONObject(i);
+            if(m!=null)out.put(m.optInt("id"),m);
+        }
+        return out;
     }
 
     private JSONObject postAnilist(String gql,JSONObject variables) throws Exception {

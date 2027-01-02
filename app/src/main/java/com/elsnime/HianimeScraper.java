@@ -88,23 +88,38 @@ public final class HianimeScraper {
         // v2: rows without a thumbnail came from the old search parser.
         return cachedArray("hianime-search|v2|" + q.toLowerCase(Locale.US), TTL_DAY, () -> {
             String page = request("GET", BASE + "/search?keyword=" + URLEncoder.encode(q, "UTF-8"), BASE + "/");
-            page = page.replace("\\\"", "\"");
-            JSONArray out = new JSONArray();
-            Set<String> seen = new HashSet<>();
-            // The top-10 sidebar repeats the result markup, cut it off first.
-            int sidebar = page.indexOf("id=\"main-sidebar\"");
-            Matcher m = SEARCH_ITEM.matcher(sidebar < 0 ? page : page.substring(0, sidebar));
-            while (m.find() && out.length() < 40) {
-                String poster = posterUrl(m.group(1));
-                String id = html(m.group(2));
-                if (!seen.add(id)) continue;
-                String title = html(m.group(3));
-                JSONObject card = new JSONObject().put("id", PREFIX + id).put("title", title).put("raw_title", title);
-                if (!poster.isEmpty()) card.put("thumbnail", poster);
-                out.put(card);
-            }
-            return out;
+            return parseCards(page);
         });
+    }
+
+    /** Top airing catalog for the Home feed when HiAnime is the active source. */
+    public JSONArray trending() throws Exception {
+        return cachedArray("hianime-trending", TTL_HOUR, () -> parseCards(request("GET", BASE + "/top-airing", BASE + "/")));
+    }
+
+    /** All-time popular catalog for the Home feed when HiAnime is the active source. */
+    public JSONArray popular() throws Exception {
+        return cachedArray("hianime-popular", TTL_HOUR, () -> parseCards(request("GET", BASE + "/most-popular", BASE + "/")));
+    }
+
+    /** Parse poster/title blocks shared by search and catalog pages. The
+     *  top-10 sidebar repeats the result markup, so it is cut off first. */
+    private JSONArray parseCards(String page) throws Exception {
+        page = page.replace("\\\"", "\"");
+        JSONArray out = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        int sidebar = page.indexOf("id=\"main-sidebar\"");
+        Matcher m = SEARCH_ITEM.matcher(sidebar < 0 ? page : page.substring(0, sidebar));
+        while (m.find() && out.length() < 40) {
+            String poster = posterUrl(m.group(1));
+            String id = html(m.group(2));
+            if (!seen.add(id)) continue;
+            String title = html(m.group(3));
+            JSONObject card = new JSONObject().put("id", PREFIX + id).put("title", title).put("raw_title", title);
+            if (!poster.isEmpty()) card.put("thumbnail", poster);
+            out.put(card);
+        }
+        return out;
     }
 
     public JSONArray episodes(String animeId, String ignoredMode) throws Exception {

@@ -520,8 +520,8 @@ public final class MainActivity extends Activity {
                 if(p.equals("anidb-search|")){for(String q:new String[]{"anidb-search|","miruro-search|","hianime-search|","ak-search|"})scraper.clearCachePrefix(q);}
                 else if(p.equals("anidb-episodes|")){for(String q:new String[]{"anidb-episodes|","miruro-episodes|","hianime-episodes|","ak-series|"})scraper.clearCachePrefix(q);}
                 // Catalog: trending also drops the provider trending/recent keys.
-                else if(p.equals("trending")){for(String q:new String[]{"trending","miruro-trending","ak-recent"})scraper.clearCachePrefix(q);}
-                else if(p.equals("alltime")){for(String q:new String[]{"alltime","miruro-popular"})scraper.clearCachePrefix(q);}
+                else if(p.equals("trending")){for(String q:new String[]{"trending","miruro-trending","hianime-trending","ak-recent"})scraper.clearCachePrefix(q);}
+                else if(p.equals("alltime")){for(String q:new String[]{"alltime","miruro-popular","hianime-popular"})scraper.clearCachePrefix(q);}
                 else scraper.clearCachePrefix(p);
             }
         }
@@ -547,16 +547,11 @@ public final class MainActivity extends Activity {
             if(usesMiruro())return scraper.fillCovers(miruro.search(query,type));
             if(usesHianime())return scraper.fillCovers(hianime.search(query,type));
             if(usesAnikoto())return scraper.fillCovers(anikoto.search(query,type));
-            try{
-                JSONArray primary=scraper.search(query,type);
-                if(primary.length()>0)return scraper.fillCovers(primary);
-                JSONArray fb=fallbackSearch(query,type);
-                return scraper.fillCovers(fb.length()>0?fb:primary);
-            }catch(Exception first){
-                JSONArray fb=fallbackSearch(query,type);
-                if(fb.length()>0)return scraper.fillCovers(fb);
-                throw first;
-            }
+            // AniDB title discovery is retired, so only tag words have a local
+            // answer. Everything else uses the live providers.
+            String tag=scraper.matchTag(query);
+            if(tag!=null)return scraper.fillCovers(scraper.searchTag(tag));
+            return scraper.fillCovers(fallbackSearch(query,type));
         }
         // Catalog (Home/Browse/Trending) uses the active source when it has a
         // catalog of its own; otherwise it falls back to the source-neutral
@@ -567,11 +562,13 @@ public final class MainActivity extends Activity {
         // through fillCovers() like search results do.
         private JSONArray catalogTrending() throws Exception {
             if(usesMiruro()){try{JSONArray a=miruro.trending();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
+            if(usesHianime()){try{JSONArray a=hianime.trending();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
             if(usesAnikoto()){try{JSONArray a=anikoto.recent();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
             return scraper.trending();
         }
         private JSONArray catalogPopular() throws Exception {
             if(usesMiruro()){try{JSONArray a=miruro.popular();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
+            if(usesHianime()){try{JSONArray a=hianime.popular();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
             if(usesAnikoto()){try{JSONArray a=anikoto.recent();if(a.length()>0)return scraper.fillCovers(a);}catch(Exception ignored){}}
             return scraper.allTimePopular();
         }
@@ -646,18 +643,20 @@ public final class MainActivity extends Activity {
          *  are dropped. */
         private JSONArray fallbackSearch(String query,String type){
             JSONArray out=new JSONArray(); java.util.Set<String> seen=new java.util.HashSet<>();
-            try{JSONArray m=miruro.search(query,type);for(int i=0;i<m.length();i++){
-                JSONObject c=m.optJSONObject(i);if(c!=null&&seen.add(titleKey(c)))out.put(c);
-            }}catch(Exception ignored){}
-            try{JSONArray h=hianime.search(query,type);for(int i=0;i<h.length();i++){
-                JSONObject c=h.optJSONObject(i);if(c==null)continue;
-                if(c.optString("id").isEmpty())continue;
-                if(seen.add(titleKey(c)))out.put(c);
-            }}catch(Exception ignored){}
-            try{JSONArray a=anikoto.search(query,type);for(int i=0;i<a.length();i++){
-                JSONObject c=a.optJSONObject(i);if(c!=null&&seen.add(titleKey(c)))out.put(c);
-            }}catch(Exception ignored){}
+            addFallback(out,seen,()->miruro.search(query,type),false);
+            addFallback(out,seen,()->hianime.search(query,type),true);
+            addFallback(out,seen,()->anikoto.search(query,type),false);
             return out;
+        }
+        // Keep provider order fixed so duplicates keep the earlier provider's card.
+        // Runs on the request thread: no nested executor tasks per search.
+        private static void addFallback(JSONArray out,java.util.Set<String> seen,Callable<JSONArray> search,boolean needId){
+            JSONArray arr;try{arr=search.call();}catch(Exception ignored){return;}
+            for(int i=0;i<arr.length();i++){
+                JSONObject c=arr.optJSONObject(i);if(c==null)continue;
+                if(needId&&c.optString("id").isEmpty())continue;
+                if(seen.add(titleKey(c)))try{out.put(c);}catch(Exception ignored){}
+            }
         }
         /** Lowercased alphanumeric title, used to drop the same show coming back
          *  from two fallback providers. */

@@ -464,7 +464,7 @@ function seriesGroupHTML(g) {
   if (activeCount) subBits.push(activeCount + ' downloading');
   if (g.entries.length) subBits.push(g.entries.length + ' episode' + (g.entries.length === 1 ? '' : 's') + ' here');
   const thumb = g.thumb
-    ? '<img class="dl-series-thumb" src="' + dlEsc(shrinkPosterUrl(g.thumb, true)) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">'
+    ? '<img class="dl-series-thumb" src="' + dlEsc(shrinkPosterUrl(g.thumb, true)) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=\'hidden\'">'
     : '<div class="dl-series-thumb" style="background:var(--surface-2)"></div>';
   const open = S.expandedSeries.has(g.animeId) ? ' open' : '';
   const sid = 'dlg' + (++seriesGroupId);
@@ -657,7 +657,7 @@ function downloadActionsHTML(d) {
 
 function downloadItemHTML(d) {
   const thumb = d.thumb
-    ? '<div class="dl-thumb"><img src="' + dlEsc(shrinkPosterUrl(d.thumb, true)) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></div>'
+    ? '<div class="dl-thumb"><img src="' + dlEsc(shrinkPosterUrl(d.thumb, true)) + '" alt="" loading="lazy" decoding="async" onerror="this.style.display=\'none\'"></div>'
     : '<div class="dl-thumb dl-thumb--empty" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></div>';
   const stateCls = (d.state === 'done' || d.state === 'exists') ? ' is-done'
     : (d.state === 'error' ? ' is-error' : '');

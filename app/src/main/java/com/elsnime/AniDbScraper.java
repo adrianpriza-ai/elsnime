@@ -21,6 +21,9 @@ public final class AniDbScraper {
     private static final String ANILIST = "https://graphql.anilist.co";
     // AniList media fields shared by the poster lookups below.
     private static final String MEDIA_FIELDS = "id idMal format isAdult synonyms title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes status seasonYear description(asHtml:false) genres";
+    // Smaller field set for poster-only lookups: no description, genres or
+    // synonyms, so the response is faster and uses less data.
+    private static final String COVER_FIELDS = "id idMal format isAdult title{romaji english native} coverImage{medium large extraLarge} bannerImage averageScore episodes seasonYear";
     // Package-visible so the WebView can present the same browser fingerprint
     // the scraper uses (CDN media requests are gated on it).
     static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36";
@@ -46,18 +49,14 @@ public final class AniDbScraper {
     private volatile HttpTransport transport=HttpUrlConnectionTransport.INSTANCE;
     public void setTransport(HttpTransport t){if(t!=null)transport=t;}
 
-    public JSONArray search(String query,String ignoredMode) throws Exception {
-        // Genre/tag words ("yaoi", "yuri", "action", ...) don't match anime
-        // titles on anidb.app's browse page, so route them to the tag search.
-        String tag=matchTag(query);
-        if(tag!=null)return searchTag(tag);
-        return cachedArray("anidb-search|"+query,TTL_DAY,()->enrich(aniDbSearch(query),12));
-    }
+    // AniDB title search is retired (see ANIDB comment): title queries go to
+    // the live providers in MainActivity.searchResults(). Tag words still
+    // route to the AniList tag search through matchTag().
 
     /** If the query names a known genre/tag (or an alias like yaoi/yuri),
-     *  return its canonical chip name so search() can route to searchTag();
+     *  return its canonical chip name so callers can route to searchTag();
      *  otherwise null. Never throws — a tags() failure just skips routing. */
-    private String matchTag(String query){
+    String matchTag(String query){
         String q=normalize(query);if(q.length()<2)return null;
         // MAL renamed these in 2021 and anidb.app can't match them as titles.
         if(q.equals("yaoi")||q.equals("shounen ai"))return "Boys Love";
@@ -66,50 +65,14 @@ public final class AniDbScraper {
         return null;
     }
 
-    private JSONArray aniDbSearch(String query) throws Exception {
-        // The browse page is gone with anidb.app; the API host answers 404 for
-        // it. Treat that as "no results" (the caller falls back to a live
-        // provider) instead of surfacing a connection error on every search.
-        String page;
-        try{page=anidbGet(ANIDB+"/browse?q="+URLEncoder.encode(query,"UTF-8"));}
-        catch(IOException e){if(String.valueOf(e.getMessage()).contains("HTTP 404"))return new JSONArray();throw e;}
-        // Some pages embed the markup JSON-escaped (\"); normalize so one pattern fits.
-        page=page.replace("\\\"","\"");
-        JSONArray out=new JSONArray(); Set<String> seen=new HashSet<>();
-        Matcher m=Pattern.compile("anime/([a-z0-9-]+-\\d+)\"[^>]*title=\"([^\"]+)\"",Pattern.CASE_INSENSITIVE).matcher(page);
-        while(m.find()&&out.length()<40){
-            String id=m.group(1); if(!seen.add(id))continue;
-            String title=html(m.group(2));
-            out.put(new JSONObject().put("id",id).put("title",title).put("raw_title",title));
-        }
-        return out;
-    }
-
     public JSONObject resolve(JSONObject body) throws Exception {
         return cachedObject("anidb-resolve|"+body.toString(),TTL_DAY,()->resolveUncached(body));
     }
 
     private JSONObject resolveUncached(JSONObject body) throws Exception {
-        JSONArray titles=body.optJSONArray("titles");
-        Map<String,JSONObject> matches=new LinkedHashMap<>();
-        if(titles!=null) for(int i=0;i<titles.length()&&i<6;i++){
-            String title=cleanText(titles.opt(i));
-            String wanted=normalize(title); if(wanted.length()<2)continue;
-            JSONArray results=aniDbSearch(title);
-            for(int j=0;j<results.length();j++){
-                JSONObject r=results.optJSONObject(j); if(r==null)continue;
-                int score=scoreName(r.optString("title"),wanted); if(score==0)continue;
-                JSONObject old=matches.get(r.optString("id"));
-                if(old==null||score>old.optInt("match_score"))r.put("match_score",score); else continue;
-                matches.put(r.optString("id"),r);
-            }
-        }
-        List<JSONObject> ranked=new ArrayList<>(matches.values());
-        ranked.sort((a,b)->Integer.compare(b.optInt("match_score"),a.optInt("match_score")));
-        JSONArray alternatives=new JSONArray();
-        for(int i=0;i<ranked.size()&&i<8;i++){JSONObject r=ranked.get(i);try{r.put("anilist",aniList(r.optString("title")));}catch(Exception ignored){}alternatives.put(r);}
-        Object best=ranked.isEmpty()||ranked.get(0).optInt("match_score")<500?JSONObject.NULL:ranked.get(0);
-        return new JSONObject().put("best",best).put("alternatives",alternatives);
+        // AniDB title discovery is retired, so no title can be resolved to an
+        // AniDB show id here.
+        return new JSONObject().put("best",JSONObject.NULL).put("alternatives",new JSONArray());
     }
 
     public JSONArray episodes(String animeId,String ignoredMode) throws Exception {
@@ -215,12 +178,7 @@ public final class AniDbScraper {
     }
 
     public JSONObject anime(String jikanId,String ignoredMode) throws Exception {
-        return cachedObject("anime|"+jikanId,TTL_DAY,()->{
-            JSONObject result=normalizeJikan(jikan("/anime/"+URLEncoder.encode(jikanId,"UTF-8")+"/full"));
-            JSONArray matches=aniDbSearch(result.optString("title"));
-            if(matches.length()>0){JSONObject first=matches.optJSONObject(0);result.put("id",first.optString("id"));}
-            return result;
-        });
+        return cachedObject("anime|"+jikanId,TTL_DAY,()->normalizeJikan(jikan("/anime/"+URLEncoder.encode(jikanId,"UTF-8")+"/full")));
     }
 
     public JSONArray searchTag(String tag) throws Exception {
@@ -585,8 +543,8 @@ public final class AniDbScraper {
         });
     }
 
-    private JSONArray enrich(JSONArray input,int limit) throws Exception { JSONArray out=new JSONArray();for(int i=0;i<input.length()&&i<limit;i++){JSONObject item=input.optJSONObject(i);if(item==null)continue;try{item.put("anilist",aniList(item.optString("title")));}catch(Exception ignored){}out.put(item);}return out; }
     private JSONObject aniList(String title) throws Exception {String q="query($search:String){Media(search:$search,type:ANIME){"+MEDIA_FIELDS+"}}";return postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("search",title))).optJSONObject("data").optJSONObject("Media");}
+    private JSONObject aniListCover(String title) throws Exception {String q="query($search:String){Media(search:$search,type:ANIME){"+COVER_FIELDS+"}}";return postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("search",title))).optJSONObject("data").optJSONObject("Media");}
     private JSONObject jikan(String path) throws Exception{return json(get(JIKAN+path,"https://jikan.moe/","https://jikan.moe"));}
 
     /** A card with no id can only be found by one title search each, so a
@@ -640,7 +598,7 @@ public final class AniDbScraper {
             if(!hasCoverImage(media)){
                 if(title.isEmpty()||titleTries>=TITLE_BUDGET)continue;
                 titleTries++;
-                try{media=aniList(title);}catch(Exception ignored){}
+                try{media=aniListCover(title);}catch(Exception ignored){}
             }
             // Last resort: MAL through Jikan, which is slow, so only the first
             // few misses of a feed reach it.
@@ -675,7 +633,7 @@ public final class AniDbScraper {
         for(int start=0;start<wanted.size();start+=50){
             JSONArray list=new JSONArray();
             for(Integer id:wanted.subList(start,Math.min(wanted.size(),start+50)))list.put(id.intValue());
-            String q="query($ids:[Int]){Page(page:1,perPage:50){media("+field+":$ids,type:ANIME){"+MEDIA_FIELDS+"}}}";
+            String q="query($ids:[Int]){Page(page:1,perPage:50){media("+field+":$ids,type:ANIME){"+COVER_FIELDS+"}}}";
             try{
                 JSONObject page=postJson(ANILIST,new JSONObject().put("query",q).put("variables",new JSONObject().put("ids",list)))
                     .optJSONObject("data").optJSONObject("Page");
@@ -779,12 +737,10 @@ public final class AniDbScraper {
         }
         return best!=null?best:(above!=null?above:links.get(0)[1]);
     }
-    private static int scoreName(String title,String wanted){String n=normalize(title);if(n.equals(wanted))return 1000;if(n.startsWith(wanted))return 700;if(n.contains(wanted))return 500;return 0;}
     private static String normalize(String s){return java.text.Normalizer.normalize(s==null?"":s.toLowerCase(Locale.US),java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim();}
     private static String numericId(String slug){int p=slug.lastIndexOf('-');return p<0?slug:slug.substring(p+1);}
     private static double number(String s){try{return Double.parseDouble(s);}catch(Exception e){return 0;}}
     private static int quality(String s){Matcher m=Pattern.compile("^(\\d+)").matcher(s);return m.find()?Integer.parseInt(m.group(1)):0;}
-    private static String html(String s){return s.replace("&#039;","'").replace("&quot;","\"").replace("&amp;","&");}
     private static String unescapeUrl(String s){return s.replace("\\/","/").replace("\\u0026","&");}
     private static String absoluteUrl(String base,String value){try{return new URL(new URL(base),unescapeUrl(value)).toString();}catch(Exception e){return unescapeUrl(value);}}
     private static JSONObject error(String message)throws Exception{return new JSONObject().put("error",message);}
