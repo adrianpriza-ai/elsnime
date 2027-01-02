@@ -15,7 +15,12 @@ function showToast(message, type = 'info', duration = 3000) {
   } else {
     iconSvg = '<svg class="toast-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>';
   }
-  toast.innerHTML = `${iconSvg}<span>${message}</span>`;	container.appendChild(toast);
+  toast.innerHTML = `${iconSvg}<span>${message}</span>`;
+	container.appendChild(toast);
+	// Toasts overlap in one spot, so keep only the three newest on screen.
+	while (container.children.length > 3) {
+	  container.firstElementChild.remove();
+	}
 	setTimeout(() => {
 		toast.classList.add('out');
 		setTimeout(() => toast.remove(), 300);
